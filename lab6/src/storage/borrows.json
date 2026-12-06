@@ -1,0 +1,51 @@
+[
+    {
+        "id": 1,
+        "reader_id": 1,
+        "book_title": "Война и мир",
+        "due_date": "2026-11-01",
+        "status": "issued"
+    },
+    {
+        "id": 2,
+        "reader_id": 2,
+        "book_title": "Капитанская дочка",
+        "due_date": "2026-10-10",
+        "status": "overdue"
+    },
+    {
+        "id": 3,
+        "reader_id": 3,
+        "book_title": "Мастер и Маргарита",
+        "due_date": "2026-10-15",
+        "status": "returned"
+    },
+    {
+        "id": 4,
+        "reader_id": 3,
+        "book_title": "Преступление и наказание",
+        "due_date": "2026-11-05",
+        "status": "issued"
+    },
+    {
+        "id": 5,
+        "reader_id": 2,
+        "book_title": "Евгений Онегин",
+        "due_date": "2026-10-08",
+        "status": "overdue"
+    },
+    {
+        "id": 6,
+        "reader_id": 1,
+        "book_title": "Дубровский",
+        "due_date": "2026-10-16",
+        "status": "returned"
+    },
+    {
+        "id": 7,
+        "reader_id": 2,
+        "book_title": "Отцы и дети",
+        "due_date": "2026-11-08",
+        "status": "issued"
+    }
+]
