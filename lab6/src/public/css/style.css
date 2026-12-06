@@ -52,8 +52,8 @@ th, td { padding: 10px; text-align: left; border-bottom: 1px solid #ddd; }
 th { background: #eef1f5; }
 
 .badge { padding: 2px 10px; border-radius: 10px; font-size: 13px; background: #e8eef5; }
-.badge-in_progress { background: #fff2d6; }
-.badge-done { background: #dcf3e3; }
+.badge-overdue { background: #fff2d6; }
+.badge-returned { background: #dcf3e3; }
 
 .filters a { margin-right: 10px; padding: 3px 8px; border-radius: 4px; }
 .filters a.active { background: #2f80c9; color: white; }

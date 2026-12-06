@@ -1,17 +1,17 @@
 <?php
-// app/Models/ProjectRepository.php — модель проектов. Устроена так же, как TaskRepository.
+// app/Models/ReaderRepository.php — модель читателей. Устроена так же, как BorrowRepository.
 
 declare(strict_types=1);
 
 namespace App\Models;
 
-final class ProjectRepository
+final class ReaderRepository
 {
     private string $file;
 
     public function __construct()
     {
-        $this->file = BASE_PATH . '/storage/projects.json';
+        $this->file = BASE_PATH . '/storage/readers.json';
     }
 
     public function all(): array
@@ -21,9 +21,9 @@ final class ProjectRepository
 
     public function find(int $id): ?array
     {
-        foreach ($this->all() as $project) {
-            if ($project['id'] === $id) {
-                return $project;
+        foreach ($this->all() as $reader) {
+            if ($reader['id'] === $id) {
+                return $reader;
             }
         }
         return null;

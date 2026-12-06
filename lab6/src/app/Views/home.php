@@ -1,26 +1,16 @@
-<?php
-// Шаблон главной страницы. Переменные приходят из HomeController::index():
-//   $total (всего задач), $byStatus (массив «статус => количество»), $projectsCount
-?>
 <h1>Главная</h1>
 
 <div class="stats">
   <div class="card">
     <div class="stat-value"><?= e($total) ?></div>
-    <div class="stat-label">всего задач</div>
+    <div class="stat-label">Всего выдач</div>
   </div>
-  <div class="card">
-    <div class="stat-value"><?= e($byStatus['new']) ?></div>
-    <div class="stat-label">новых</div>
-  </div>
-  <div class="card">
-    <div class="stat-value"><?= e($byStatus['in_progress']) ?></div>
-    <div class="stat-label">в работе</div>
-  </div>
-  <div class="card">
-    <div class="stat-value"><?= e($byStatus['done']) ?></div>
-    <div class="stat-label">выполнено</div>
-  </div>
+  <?php foreach (config('borrow_statuses') as $code => $label): ?>
+    <div class="card">
+      <div class="stat-value"><?= e($byStatus[$code]) ?></div>
+      <div class="stat-label"><?= e($label) ?></div>
+    </div>
+  <?php endforeach; ?>
 </div>
 
-<p>В системе <strong><?= e($projectsCount) ?></strong> проекта. Перейдите к <a href="/tasks">списку задач</a> или <a href="/projects">проектам</a>.</p>
+<p>Читателей: <strong><?= e($readersCount) ?></strong>. Перейдите к <a href="/borrows">списку выдач</a> или <a href="/readers">списку читателей</a>.</p>

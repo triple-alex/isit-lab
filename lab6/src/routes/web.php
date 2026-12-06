@@ -3,13 +3,13 @@
 // Переменная $router создаётся в public/index.php.
 
 use App\Controllers\HomeController;
-use App\Controllers\ProjectController;
-use App\Controllers\TaskController;
+use App\Controllers\ReaderController;
+use App\Controllers\BorrowController;
 
 $router->get('/', [HomeController::class, 'index']);
-$router->get('/tasks', [TaskController::class, 'index']);
-$router->get('/tasks/create', [TaskController::class, 'create']);
-$router->get('/tasks/{id}', [TaskController::class, 'show']);
-$router->post('/tasks', [TaskController::class, 'store']);
-$router->get('/projects', [ProjectController::class, 'index']);
-$router->get('/projects/{id}', [ProjectController::class, 'show']);
+$router->get('/borrows', [BorrowController::class, 'index']);
+$router->get('/borrows/create', [BorrowController::class, 'create']);
+$router->get('/borrows/{id}', [BorrowController::class, 'show']);
+$router->post('/borrows', [BorrowController::class, 'store']);
+$router->get('/readers', [ReaderController::class, 'index']);
+$router->get('/readers/{id}', [ReaderController::class, 'show']);

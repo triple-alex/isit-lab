@@ -19,8 +19,8 @@ function e(mixed $value): string
 }
 
 // Показывает страницу: шапка + шаблон + подвал.
-// view('tasks/index', ['tasks' => $tasks]) подключает app/Views/tasks/index.php,
-// а внутри шаблона будет доступна переменная $tasks.
+// view('borrows/index', ['borrows' => $borrows]) подключает app/Views/borrows/index.php,
+// а внутри шаблона будет доступна переменная $borrows.
 function view(string $template, array $data = []): void
 {
     extract($data);                                        // ключи массива становятся переменными

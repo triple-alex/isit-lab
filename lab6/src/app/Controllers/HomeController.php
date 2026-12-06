@@ -5,26 +5,26 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
-use App\Models\ProjectRepository;
-use App\Models\TaskRepository;
+use App\Models\ReaderRepository;
+use App\Models\BorrowRepository;
 
 final class HomeController
 {
     // GET /
     public function index(): void
     {
-        $tasks = (new TaskRepository())->all();
-        $projects = (new ProjectRepository())->all();
-        $byStatus = ['new' => 0, 'in_progress' => 0, 'done' => 0];
-        foreach ($tasks as $task) {
-            $byStatus[$task['status']]++;
+        $borrows = (new BorrowRepository())->all();
+        $readers = (new ReaderRepository())->all();
+        $byStatus = array_fill_keys(array_keys(config('borrow_statuses')), 0);
+        foreach ($borrows as $borrow) {
+            $byStatus[$borrow['status']]++;
         }
 
         view('home', [
             'title' => 'Главная',
-            'total' => count($tasks),
+            'total' => count($borrows),
             'byStatus' => $byStatus,
-            'projectsCount' => count($projects),
+            'readersCount' => count($readers),
         ]);
     }
 }
