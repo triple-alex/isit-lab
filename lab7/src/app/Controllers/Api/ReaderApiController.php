@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers\Api;
+
+use App\Models\ReaderRepository;
+use App\Models\BorrowRepository;
+
+final class ReaderApiController
+{
+    private ReaderRepository $readers;
+
+    public function __construct()
+    {
+        $this->readers = new ReaderRepository();
+    }
+
+    public function index(): void
+    {
+        json_response($this->readers->all());
+    }
+
+    public function show(string $id): void
+    {
+        $item = $this->readers->find(api_id($id));
+        if ($item === null) {
+            json_error('Читатель не найден', 404);
+        }
+        json_response($item);
+    }
+
+    public function store(): void
+    {
+        $data = json_input();
+        $errors = $this->validate($data);
+        if ($errors) {
+            json_error('Ошибка проверки данных', 422, $errors);
+        }
+
+        $item = $this->readers->add($this->clean($data));
+        header('Location: /api/readers/' . $item['id']);
+        json_response($item, 201);
+    }
+
+    public function update(string $id): void
+    {
+        $item = $this->readers->find(api_id($id));
+        if ($item === null) {
+            json_error('Читатель не найден', 404);
+        }
+
+        $data = array_merge($item, json_input());
+        $errors = $this->validate($data);
+        if ($errors) {
+            json_error('Ошибка проверки данных', 422, $errors);
+        }
+        json_response($this->readers->update($item['id'], $this->clean($data)));
+    }
+
+    public function destroy(string $id): void
+    {
+        if ((new BorrowRepository())->byReader(api_id($id))) {
+            json_error('Нельзя удалить читателя, у которого есть выдачи', 409);
+        }
+        if (!$this->readers->delete(api_id($id))) {
+            json_error('Читатель не найден', 404);
+        }
+        no_content();
+    }
+
+    public function borrows(string $id): void
+    {
+        $readerId = api_id($id);
+        if ($this->readers->find($readerId) === null) {
+            json_error('Читатель не найден', 404);
+        }
+        json_response((new BorrowRepository())->byReader($readerId));
+    }
+
+    private function clean(array $data): array
+    {
+        return [
+            'name' => trim($data['name']),
+            'card_number' => trim($data['card_number']),
+        ];
+    }
+
+    private function validate(array $data): array
+    {
+        $errors = [];
+        if (!is_string($data['name'] ?? null) || mb_strlen(trim($data['name'])) < 2) {
+            $errors['name'] = 'Имя должно содержать не менее двух символов';
+        }
+        if (!is_string($data['card_number'] ?? null) || trim($data['card_number']) === '') {
+            $errors['card_number'] = 'Укажите номер читательского билета';
+        }
+        return $errors;
+    }
+}
