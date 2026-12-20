@@ -1,5 +1,3 @@
-/* Готовое оформление. Менять не обязательно. */
-
 body {
   font-family: Arial, sans-serif;
   background: #f3f4f6;
@@ -9,7 +7,7 @@ body {
 
 /* Содержимое по центру страницы */
 .container {
-  max-width: 900px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 20px;
 }
@@ -125,41 +123,92 @@ th {
   display: none !important;
 }
 
-/* ---- Лабораторная работа №9 ---- */
-
-/* Подсказка под формой входа */
-.hint {
-  margin-top: 20px;
-  font-size: 13px;
-  color: #666;
-  line-height: 1.6;
+/* Состояния выдач */
+tr.returned td {
+  background: #edf4ef;
+  color: #52645a;
 }
 
-code {
-  background: #eef1f5;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 0.95em;
+tr.overdue td {
+  background: #fff4e5;
 }
 
-/* Роль участника в верхней панели */
-.badge {
-  display: inline-block;
-  margin: 0 10px 0 6px;
-  padding: 2px 10px;
-  border-radius: 100px;
-  background: #e8f0f8;
-  color: #2f80c9;
-  font-size: 13px;
-}
-
-/* Кнопки в строке таблицы */
+/* Кнопки в ячейке таблицы и счётчик */
 td button {
   padding: 4px 10px;
   font-size: 14px;
+  margin-right: 4px;
 }
 
-.done-mark {
-  color: #2d7a4f;
+#counter {
+  font-size: 18px;
+}
+
+/* Строка фильтров: поля растягиваются, текст кнопки не переносится */
+.toolbar select,
+.toolbar input {
+  flex: 1;
+  margin-top: 0;
+}
+
+.toolbar button {
+  white-space: nowrap;
+}
+
+.form-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.card h2 {
+  margin-top: 0;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+}
+
+td:last-child {
+  min-width: 160px;
+}
+
+td button {
+  margin-bottom: 4px;
+}
+
+.hint {
+  color: #555;
   font-size: 14px;
+}
+
+@media (max-width: 700px) {
+  .form-fields {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .toolbar {
+    flex-direction: column;
+  }
+}
+
+#login-screen {
+  max-width: 400px;
+  margin-top: 5vh;
+}
+
+#login-screen h1 {
+  margin-top: 0;
+  font-size: 26px;
+}
+
+#login-button {
+  width: 100%;
+}
+
+.hint {
+  line-height: 1.6;
+  margin-bottom: 0;
 }

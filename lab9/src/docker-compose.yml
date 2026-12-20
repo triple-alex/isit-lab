@@ -1,9 +1,5 @@
-# PostgreSQL 16 для лабораторной работы №9 (отдельная база library9: данные лабораторной работы №8 не затрагиваются)
-# Запуск:        docker compose up -d
-# Консоль psql:  docker compose exec db psql -U lab9 -d library9
-# Если порт 5432 занят (например, запущена база из лабораторной работы №8: остановите её командой docker compose down
-# в папке lab8 или запустите эту базу на другом порту:  DB_PORT=5433 docker compose up -d
-# и передайте тот же порт приложению:  DB_PORT=5433 php -S localhost:8000 -t public
+# Отдельная учебная база на localhost:55439.
+# Для смены порта задайте DB_PORT перед запуском Docker Compose и PHP.
 services:
   db:
     image: postgres:16
