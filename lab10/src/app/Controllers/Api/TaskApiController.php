@@ -17,10 +17,7 @@ final class TaskApiController
 
     public function __construct()
     {
-        // TODO 3.3  (продолжение)  то же здесь (подключение кеширующего репозитория).
-        //           Подсказка:
-        //              $this->tasks = new CachedTaskRepository();          // задачи с кешем (вместо обычного TaskRepository)
-        $this->tasks = new TaskRepository();                // пока без кеша
+        $this->tasks = new CachedTaskRepository();
         $this->projects = new ProjectRepository();
     }
 

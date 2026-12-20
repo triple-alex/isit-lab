@@ -19,15 +19,7 @@ final class CachedTaskRepository extends TaskRepository
     // Карточка задачи. Ключ: tasks:item:5
     public function find(int $id): ?array
     {
-        // TODO 3.3  Карточка задачи. Два места:
-        //             — CachedTaskRepository::find(): ключ с номером задачи — "tasks:item:$id", время жизни self::TTL_ITEM,
-        //               источник данных — parent::find($id);
-        //             — TaskApiController, конструктор: вместо new TaskRepository() создайте new CachedTaskRepository().
-        //           Если задачи нет, parent::find вернёт null, и remember не положит это в кеш: «пустоту» кешировать не нужно.
-        //           Подсказка:
-        //              return Cache::remember("tasks:item:$id", self::TTL_ITEM, fn(): ?array => parent::find($id));
-        //           ✔ Проверка: GET /api/tasks/2 два раза: MISS, затем HIT; docker compose exec redis redis-cli GET taskapp:tasks:item:2 — JSON задачи.
-        return parent::find($id);
+        return Cache::remember("tasks:item:$id", self::TTL_ITEM, fn(): ?array => parent::find($id));
     }
 
     // Список задач с фильтрами. Вариантов запроса много (статус, проект, поиск, сортировка, страница),
@@ -36,16 +28,8 @@ final class CachedTaskRepository extends TaskRepository
     // и все старые списки разом перестают использоваться (см. invalidate()).
     public function list(string $status, ?int $projectId, string $q, string $sort, int $limit = 100, int $offset = 0): array
     {
-        // TODO 3.4  Список задач. Вариантов запроса много: статус, проект, поиск, сортировка, страница. Поэтому ключ строится из всех параметров:
-        //             "tasks:list:v" + номер версии + ":" + md5(json_encode([$status, $projectId, $q, $sort, $limit, $offset])).
-        //           Номер версии берите из Cache::version('tasks:version'): он нужен для инвалидации (задание 4.1).
-        //           В кеш кладите результат parent::list(...) целиком (в нём и строки, и общее число для заголовка X-Total-Count).
-        //           Подсказка:
-        //              $key = 'tasks:list:v' . Cache::version('tasks:version') . ':' . md5(json_encode([$status, $projectId, $q, $sort, $limit, $offset]));
-        //              return Cache::remember($key, self::TTL_LIST, fn(): array => parent::list($status, $projectId, $q, $sort, $limit, $offset));
-        //           ✔ Проверка: GET /api/tasks?q=форм два раза: MISS, HIT; другой запрос (?q=проект) снова MISS: у него другой ключ;
-        //             в заголовке X-Total-Count число одинаковое при MISS и HIT; docker compose exec redis redis-cli --scan --pattern "taskapp:tasks:list:*" — ключи списков.
-        return parent::list($status, $projectId, $q, $sort, $limit, $offset);
+        $key = 'tasks:list:v' . Cache::version('tasks:version') . ':' . md5(json_encode([$status, $projectId, $q, $sort, $limit, $offset]));
+        return Cache::remember($key, self::TTL_LIST, fn(): array => parent::list($status, $projectId, $q, $sort, $limit, $offset));
     }
 
     public function add(array $data): array

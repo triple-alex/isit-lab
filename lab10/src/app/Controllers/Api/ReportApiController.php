@@ -20,14 +20,7 @@ final class ReportApiController
     // GET /api/reports/summary — сводка по проектам (доступна любому вошедшему участнику)
     public function summary(): void
     {
-        // TODO 3.2  Отчёт по проектам (GET /api/reports/summary). Запрос читает все задачи и на большой таблице работает заметное время, а
-        //           руководитель открывает отчёт часто: отличный кандидат. Оберните вызов $this->reports->summary() в Cache::remember()
-        //           с ключом 'report:summary' и временем жизни 120 секунд. Ключ один, потому что отчёт не зависит от параметров.
-        //           Подсказка:
-        //              $data = Cache::remember('report:summary', 120, fn(): array => $this->reports->summary());
-        //           ✔ Проверка: после php bin/load-bigdata.php сравните время: curl -s -o /dev/null -w "%{time_total}\n" http://localhost:8000/api/reports/summary -H "Authorization: Bearer ВАШ_ТОКЕН"
-        //             — первый запрос (MISS) заметно дольше повторных (HIT).
-        $data = $this->reports->summary();                  // пока считаем заново при каждом запросе
+        $data = Cache::remember('report:summary', 120, fn(): array => $this->reports->summary());
         json_response($data);
     }
 }

@@ -17,14 +17,7 @@ final class CachedProjectRepository extends ProjectRepository
     // Список всех проектов
     public function all(): array
     {
-        // TODO 3.1  Первые данные для кеша: список проектов. Это «справочник»: его читают на каждой странице, а меняют редко. Два места:
-        //             — CachedProjectRepository::all(): Cache::remember('projects:all', self::TTL, fn() => parent::all());
-        //             — ProjectApiController, конструктор: вместо new ProjectRepository() создайте new CachedProjectRepository().
-        //           Подсказка:
-        //              return Cache::remember('projects:all', self::TTL, fn(): array => parent::all());
-        //           ✔ Проверка: curl -i http://localhost:8000/api/projects -H "Authorization: Bearer ВАШ_ТОКЕН" два раза: в первом ответе X-Cache: MISS, во втором X-Cache: HIT;
-        //             docker compose exec redis redis-cli GET taskapp:projects:all — JSON со списком; TTL taskapp:projects:all — не больше 300.
-        return parent::all();
+        return Cache::remember('projects:all', self::TTL, fn(): array => parent::all());
     }
 
     public function add(array $data): array
