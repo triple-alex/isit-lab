@@ -14,6 +14,7 @@
 -- Начинаем «с чистого листа»: удаляем индексы, если скрипт уже запускали.
 -- Когда будете добавлять свои индексы, допишите их имена в этот список.
 DROP INDEX IF EXISTS idx_tasks_project_id;
+DROP INDEX IF EXISTS idx_tasks_assignee_status, idx_tasks_status_due, idx_comments_task;
 ANALYZE tasks;
 ANALYZE comments;
 
@@ -39,34 +40,38 @@ SELECT id, title, status, due_date FROM tasks WHERE project_id = 500 ORDER BY id
 -- В плане: Bitmap Index Scan on idx_tasks_project_id — строки найдены по индексу. Execution Time в десятки раз меньше.
 
 
--- TODO 5.1  Запрос 2. «Мои задачи в работе»: задачи исполнителя № 42 со статусом in_progress, по сроку:
---             SELECT id, title, priority, due_date FROM tasks
---             WHERE assignee_id = 42 AND status = 'in_progress'
---             ORDER BY due_date;
---           Выполните EXPLAIN ANALYZE до, создайте составной индекс по двум столбцам из WHERE
---             CREATE INDEX idx_tasks_assignee_status ON tasks (assignee_id, status);
---           и выполните EXPLAIN ANALYZE после. Не забудьте добавить имя индекса в DROP INDEX в начале файла.
---           ✔ Проверка: «до» — Seq Scan, «после» — Index Scan или Bitmap Index Scan on idx_tasks_assignee_status.
+\echo Задачи исполнителя до индекса
+EXPLAIN ANALYZE
+SELECT id,title,priority,due_date FROM tasks WHERE assignee_id=42 AND status='in_progress' ORDER BY due_date;
 
+CREATE INDEX idx_tasks_assignee_status ON tasks(assignee_id,status);
 
--- TODO 5.2  Запрос 3. Первая страница новых задач по сроку (GET /api/tasks?status=new&sort=due_date&limit=20):
---             SELECT id, title, due_date FROM tasks WHERE status = 'new' ORDER BY due_date LIMIT 20;
---           Подберите индекс сами: по какому столбцу фильтруем и по какому сортируем?
---           ✔ Проверка: в плане «после» нет шага Sort, есть Limit -> Index Scan; время меньше 1 мс.
+\echo Задачи исполнителя после индекса
+EXPLAIN ANALYZE
+SELECT id,title,priority,due_date FROM tasks WHERE assignee_id=42 AND status='in_progress' ORDER BY due_date;
 
+\echo Новые задачи до индекса
+EXPLAIN ANALYZE
+SELECT id,title,due_date FROM tasks WHERE status='new' ORDER BY due_date LIMIT 20;
 
--- TODO 5.3  Запрос 4. Комментарии к задаче № 2 с именами авторов (comments JOIN users, WHERE c.task_id = 2,
---           ORDER BY c.created_at). Какого индекса не хватает? Подсказка: внешний ключ comments.task_id.
---           ✔ Проверка: «до» — Seq Scan on comments по миллиону строк; «после» — Index Scan.
+CREATE INDEX idx_tasks_status_due ON tasks(status,due_date);
 
+\echo Новые задачи после индекса
+EXPLAIN ANALYZE
+SELECT id,title,due_date FROM tasks WHERE status='new' ORDER BY due_date LIMIT 20;
 
--- TODO 5.4  Когда индекс НЕ помогает. Выполните EXPLAIN ANALYZE для двух запросов и объясните в README,
---           почему в плане Seq Scan, хотя индексы есть:
---             SELECT COUNT(*) FROM tasks WHERE status = 'done';               -- такому условию подходит 60% строк
---             SELECT id, title FROM tasks WHERE title ILIKE '%задача №4999%'; -- поиск подстроки
+\echo Комментарии до индекса
+EXPLAIN ANALYZE
+SELECT c.body,u.name FROM comments c JOIN users u ON u.id=c.author_id WHERE c.task_id=2 ORDER BY c.created_at;
 
+CREATE INDEX idx_comments_task ON comments(task_id);
 
--- ---------------------------------------------------------------------
+\echo Комментарии после индекса
+EXPLAIN ANALYZE
+SELECT c.body,u.name FROM comments c JOIN users u ON u.id=c.author_id WHERE c.task_id=2 ORDER BY c.created_at;
+
+EXPLAIN ANALYZE SELECT count(*) FROM tasks WHERE status='done';
+EXPLAIN ANALYZE SELECT id,title FROM tasks WHERE title ILIKE '%задача №4999%';
 -- Цена индексов: место на диске (ГОТОВО)
 -- ---------------------------------------------------------------------
 \echo '=== Размер индексов ==='
