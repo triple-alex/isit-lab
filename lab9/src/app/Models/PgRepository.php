@@ -34,18 +34,9 @@ abstract class PgRepository
     // Запись по номеру или null, если такой нет
     public function find(int $id): ?array
     {
-        // TODO 1.1  Операции над данными. В PgRepository готовы all(), add() и update(); допишите find() и delete().
-        //             find($id)   — prepare('SELECT ... WHERE id = :id'), execute(['id' => $id]), fetch(); fetch() вернёт false, если строки нет, тогда верните null;
-        //             delete($id) — prepare('DELETE ... WHERE id = :id'), execute, rowCount() > 0 («удалена ли хоть одна строка»).
-        //           Значения всегда передаются параметрами (:id), а не склеиваются с текстом запроса: так работает защита от SQL-инъекций (лекция 2.2).
-        //           Имя таблицы и список столбцов уже лежат в $this->table и $this->columns.
-        //           Подсказка:
-        //              $stmt = $this->pdo()->prepare("SELECT {$this->columns} FROM {$this->table} WHERE id = :id");
-        //              $stmt->execute(['id' => $id]);
-        //              return $stmt->fetch() ?: null;                     // fetch() вернёт false, если строки нет
-        //           ✔ Проверка: curl http://localhost:8000/api/projects/2 — {"id": 2, "title": "Мобильное приложение", ...}; /api/projects/99 — 404;
-        //             создайте задачу (POST /api/tasks, тело {"title":"Тест БД","project_id":1}) и удалите её (DELETE /api/tasks/НОМЕР) — 204, повторно — 404.
-        return null;
+        $stmt = $this->pdo()->prepare("SELECT {$this->columns} FROM {$this->table} WHERE id = :id");
+        $stmt->execute(['id' => $id]);
+        return $stmt->fetch() ?: null;
     }
 
     // Добавляет запись. Возвращает созданную запись (RETURNING отдаёт строку с присвоенным номером).
@@ -74,11 +65,8 @@ abstract class PgRepository
     // Удаляет запись. Возвращает true, если запись была.
     public function delete(int $id): bool
     {
-        // TODO 1.1  (продолжение)  то же здесь (для delete).
-        //           Подсказка:
-        //              $stmt = $this->pdo()->prepare("DELETE FROM {$this->table} WHERE id = :id");
-        //              $stmt->execute(['id' => $id]);
-        //              return $stmt->rowCount() > 0;                      // сколько строк удалено: 0 — такой записи не было
-        return false;
+        $stmt = $this->pdo()->prepare("DELETE FROM {$this->table} WHERE id = :id");
+        $stmt->execute(['id' => $id]);
+        return $stmt->rowCount() > 0;
     }
 }
