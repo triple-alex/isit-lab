@@ -16,33 +16,30 @@ INSERT INTO tasks (project_id, title) VALUES (99, 'Задача без прое�
 INSERT INTO tasks (project_id, title, status) VALUES (1, 'Проверить статус', 'finished');
 -- ожидаемый ответ: ERROR: ... violates check constraint "tasks_status_check"
 
--- TODO 3.1  По образцу напишите ещё четыре проверки ограничений (для каждой \echo и один запрос):
---             3. задача с названием 'Да'                      -> tasks_title_check
---             4. задача без названия (title = NULL)           -> violates not-null constraint
---             5. участник с почтой anna@example.com           -> users_email_key (UNIQUE)
---             6. второй профиль у участника № 1               -> user_profiles_pkey (связь 1:1)
---           ✔ Проверка: при запуске файла каждая из проверок 1–6 даёт ERROR с нужным именем ограничения.
 
+\echo 3. Короткое название
+INSERT INTO tasks(project_id,title) VALUES (1,'Да');
+\echo 4. Нет названия
+INSERT INTO tasks(project_id,title) VALUES (1,NULL);
+\echo 5. Повтор почты
+INSERT INTO users(name,email) VALUES ('Анна','anna@example.com');
+\echo 6. Второй профиль
+INSERT INTO user_profiles(user_id) VALUES (1);
+\echo 7. Повтор тега
+INSERT INTO task_tags VALUES (1,1);
+\echo 8. Проект с задачами
+DELETE FROM projects WHERE id=1;
+\echo 9. Руководитель проекта
+DELETE FROM users WHERE id=1;
 
--- TODO 3.2  Проверка связи N:M: повесьте на задачу № 1 тег № 1 ещё раз.
---           ✔ Проверка: ERROR ... duplicate key value violates unique constraint "task_tags_pkey".
+BEGIN;
+SELECT count(*) AS comments_before FROM comments WHERE task_id=1;
+DELETE FROM tasks WHERE id=1;
+SELECT count(*) AS comments_after FROM comments WHERE task_id=1;
+ROLLBACK;
 
-
--- TODO 3.3  Проверка ON DELETE RESTRICT: попробуйте удалить проект № 1 (в нём есть задачи)
---           и участника № 1 (он руководитель проектов):
---             DELETE FROM projects WHERE id = 1;
---           ✔ Проверка: обе команды дают ERROR ... is still referenced from table ...
-
-
--- TODO 3.4  Проверка ON DELETE CASCADE и SET NULL. Такие удаления выполняются успешно,
---           поэтому обернём их в транзакцию и отменим, чтобы не потерять данные:
---             \echo '--- 10. Удаление задачи удаляет её комментарии и теги (CASCADE) ---'
---             BEGIN;
---             SELECT COUNT(*) AS comments_before FROM comments WHERE task_id = 2;
---             DELETE FROM tasks WHERE id = 2;
---             SELECT COUNT(*) AS comments_after FROM comments WHERE task_id = 2;
---             ROLLBACK;
---           Затем так же проверьте SET NULL: удалите участника № 4 и посмотрите assignee_id
---           у задач № 4 и № 5 (SELECT id, title, assignee_id FROM tasks WHERE id IN (4, 5);), затем ROLLBACK.
---           ✔ Проверка: comments_before > 0, comments_after = 0; у задач 4 и 5 assignee_id пустой;
---             после ROLLBACK команда SELECT COUNT(*) FROM tasks; по-прежнему возвращает 7.
+BEGIN;
+DELETE FROM users WHERE id=4;
+SELECT id,title,assignee_id FROM tasks WHERE id IN (4,5);
+ROLLBACK;
+SELECT count(*) FROM tasks;
