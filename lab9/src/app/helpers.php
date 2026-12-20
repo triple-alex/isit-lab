@@ -129,14 +129,8 @@ function is_public_api(): bool
 // Запись участника без секретных полей: её можно отправлять клиенту.
 function public_user(array $user): array
 {
-    // TODO 2.4  Хеш пароля не должен покидать сервер. Функция public_user() возвращает запись участника без секретных полей.
-    //           Сейчас она отдаёт всё, включая password_hash: он попадает в ответы входа, /api/auth/me и /api/users.
-    //           Уберите поле password_hash из массива (unset) и верните массив.
-    //           Подсказка:
-    //              unset($user['password_hash']);                         // хеш пароля клиенту не нужен и опасен
-    //              return $user;
-    //           ✔ Проверка: ответы POST /api/auth/login и GET /api/users не содержат слова password_hash.
-    return $user;                                          // пока отдаём всё, включая password_hash
+    unset($user['password_hash']);
+    return $user;
 }
 
 // ---------- CORS (ГОТОВО) ----------

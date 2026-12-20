@@ -23,17 +23,9 @@ $router = new App\Core\Router();
 require BASE_PATH . '/routes/web.php';
 
 try {
-    // TODO 2.2  «Охранник» API. Сейчас любой может читать и менять данные без входа. Все адреса API, кроме входа, должны требовать токен.
-    //           Проверка делается один раз, до маршрутизатора: если запрос к API и адрес не публичный — require_auth().
-    //           Функции is_api_request(), is_public_api() и require_auth() уже написаны в app/helpers.php.
-    //           Подсказка:
-    //              // Охранник: весь API, кроме входа, доступен только с действительным токеном.
-    //              // Проверка стоит здесь, в одном месте, чтобы нельзя было забыть защитить новый адрес.
-    //              if (is_api_request() && !is_public_api()) {
-    //                  require_auth();                                    // нет токена — ответ 401, дальше код не идёт
-    //              }
-    //           ✔ Проверка: curl -i http://localhost:8000/api/tasks — 401 и {"error": "Требуется авторизация"};
-    //             тот же запрос с заголовком Authorization: Bearer ВАШ_ТОКЕН — 200; вход (POST /api/auth/login) по-прежнему работает без токена.
+    if (is_api_request() && !is_public_api()) {
+        require_auth();
+    }
     $router->dispatch($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI']);
 } catch (Throwable $e) {
     if (is_api_request()) {

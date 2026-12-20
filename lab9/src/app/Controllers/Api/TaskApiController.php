@@ -79,15 +79,7 @@ final class TaskApiController
     // DELETE /api/tasks/5 — только руководитель (manager)
     public function destroy(string $id): void
     {
-        // TODO 2.3  Роли. Вошедший участник — не всё равно что «может всё». Правила (таблица в теории, раздел 8):
-        //           удалять задачи, создавать/менять/удалять проекты и участников может только руководитель (manager).
-        //           Для этого достаточно одной строки в начале метода: функция require_role() вернёт ответ 403, если роль не подходит.
-        //           В контроллерах проектов и участников эта строка уже стоит (посмотрите ProjectApiController::store как образец).
-        //           Добавьте её сюда, в TaskApiController::destroy.
-        //           Подсказка:
-        //              require_role('manager');                           // другая роль — ответ 403
-        //           ✔ Проверка: войдите как igor@example.com (developer) и отправьте DELETE /api/tasks/1 — 403 {"error": "Недостаточно прав для этого действия"};
-        //             войдите как anna@example.com (manager), создайте задачу (POST /api/tasks) и удалите её — 204.
+        require_role('manager');
         if (!$this->tasks->delete((int) $id)) {
             json_error('Задача не найдена', 404);
         }
