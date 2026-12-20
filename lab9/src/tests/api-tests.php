@@ -222,21 +222,15 @@ expectStatus('токен с истёкшим сроком', 401, call('GET', '/a
 // ---------------------------------------------------------------------
 section('7. Дополнительные проверки');
 // ---------------------------------------------------------------------
-// TODO 5.1  Свои проверки. Допишите раздел 7: не меньше 3 новых проверок. Образец вида проверки:
-//             $r = call('GET', '/api/projects/2/tasks', null, $manager);
-//             expectStatus('задачи проекта 2', 200, $r);
-//             check('у проекта 2 три задачи', count($r['json']) === 3);
-//           Что проверить: задачи проекта (/api/projects/2/tasks), фильтр ?project_id=2, PATCH несуществующей задачи (404),
-//           вход с почтой в другом регистре (ANNA@example.com), роль tester (может ли удалять задачи?), сортировку ?sort=title.
-//           Не забудьте две строки в начале (раздел 6 «состарил» все токены):
-//             $manager = login('anna@example.com');   $tester = login('maria@example.com');
-//           ✔ Проверка: php tests/api-tests.php — в конце больше проверок, чем было, и все PASS.
-// Здесь ваши проверки (раздел «Свои проверки»). Начните с двух строк: после раздела 6 все токены просрочены,
-// поэтому нужно войти заново.
-//   $manager = login('anna@example.com');
-//   $tester = login('maria@example.com');
+$manager = login('anna@example.com');
+$tester = login('maria@example.com');
+$r = call('GET', '/api/projects/2/tasks', null, $manager);
+expectStatus('список задач проекта', 200, $r);
+check('три задачи проекта', count(rows($r)) === 3);
+expectStatus('тестировщик не удаляет задачи', 403, call('DELETE', '/api/tasks/1', null, $tester));
+expectStatus('изменение отсутствующей задачи', 404, call('PATCH', '/api/tasks/999', ['status'=>'done'], $manager));
+check('поиск по строке с кавычкой', rows(call('GET', '/api/tasks?q='.rawurlencode("' OR 1=1 --"), null, $manager)) === []);
 
-// ---------------------------------------------------------------------
 echo "\nИтого: $passed прошло, $failed не прошло\n";
 passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/reset-db.php') . ' > ' . $devNull);   // убираем за собой
 exit($failed === 0 ? 0 : 1);
