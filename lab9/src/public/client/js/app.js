@@ -104,27 +104,22 @@ function describeError(error, action) {
 // Возвращает true, если хотя бы одну ошибку удалось показать у поля.
 function showFieldErrors(fields) {
   let shown = false;
-  // TODO 3.3  (продолжение)  то же здесь (показ ошибок).
-  //           Подсказка:
-  //              for (const name in fields) {
-  //                if (ERROR_IDS[name]) {
-  //                  setError(ERROR_IDS[name], fields[name]);
-  //                  shown = true;
-  //                }
-  //              }
-  // пока ничего не показываем под полями
+  for (const name in fields) {
+    if (ERROR_IDS[name]) {
+      setError(ERROR_IDS[name], fields[name]);
+      shown = true;
+    }
+  }
   return shown;
 }
 
 // Сервер сообщил, что токен недействителен (срок вышел или токен отозван): возвращаем пользователя ко входу.
 // Эту функцию вызывает checkResponse из api.js.
 function handleUnauthorized() {
-  // TODO 4.1  (продолжение)  то же здесь.
-  //           Подсказка:
-  //              localStorage.removeItem('token');
-  //              localStorage.removeItem('user');
-  //              showScreen('login');
-  //              setError('login', 'Сессия истекла. Войдите снова.');
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  showScreen('login');
+  setError('login', 'Сессия истекла. Войдите снова.');
 }
 
 // ============================================================
@@ -138,15 +133,7 @@ function renderTasks(tasks) {
   for (let i = 0; i < tasks.length; i++) {
     const task = tasks[i];
 
-    // TODO 3.2  Имена полей. Сервер называет срок due_date (с подчёркиванием), а клиент из лабораторной работы №5 — dueDate.
-    //           Из-за этого срок в таблице показывается как «—», а при создании задачи теряется. Исправьте в двух местах app.js:
-    //             — renderTasks(): task.due_date вместо task.dueDate;
-    //             — onTaskSubmit(): в отправляемом объекте поле due_date. Если дата не выбрана, отправляйте null, а не пустую строку:
-    //               сервер ждёт «дату или null», а «» считает неверной датой.
-    //           Подсказка:
-    //              const due = formatDate(task.due_date);          // сервер называет поле due_date (с подчёркиванием)
-    //           ✔ Проверка: в столбце «Срок» видны даты; задача, созданная со сроком, сохраняет его после обновления страницы.
-    const due = formatDate(task.dueDate);           // в лабораторной работе №5 поле называлось dueDate
+    const due = formatDate(task.due_date);
 
     // Кнопки в последнем столбце
     let actions = '';
@@ -155,16 +142,9 @@ function renderTasks(tasks) {
     } else {
       actions += '<span class="done-mark">✓ готово</span> ';
     }
-    // TODO 4.2  Интерфейс по роли. Сервер запрещает удаление не-руководителям (403), но кнопка «Удалить» показывается всем,
-    //           и разработчик видит ошибку после нажатия. Лучше не показывать то, что нельзя. В renderTasks() выводите кнопку
-    //           только если user.role равно 'manager' (переменная user — вошедший участник — уже есть).
-    //           Помните: скрытая кнопка — удобство, а не защита. Настоящую защиту обеспечивает сервер (задание 2.3).
-    //           Подсказка:
-    //              if (user && user.role === 'manager') {          // кнопку «Удалить» видит только руководитель
-    //                actions += `<button class="danger delete-button" data-id="${task.id}">Удалить</button>`;
-    //              }
-    //           ✔ Проверка: войдите как igor@example.com — кнопок «Удалить» нет; как anna@example.com — есть.
-    actions += `<button class="danger delete-button" data-id="${task.id}">Удалить</button>`;   // пока кнопка есть у всех
+    if (user.role === 'manager') {
+      actions += `<button class="danger delete-button" data-id="${task.id}">Удалить</button>`;
+    }
 
     html += `
       <tr>
@@ -311,10 +291,7 @@ async function onTaskSubmit(event) {
       description: description,
       project_id: projectId,
       priority: priority,
-      // TODO 3.2  (продолжение)  то же здесь (имя поля и пустая дата).
-      //           Подсказка:
-      //              due_date: dueDate === '' ? null : dueDate,    // сервер ждёт дату или null: пустая строка «» не подходит
-      dueDate: dueDate,
+      due_date: dueDate || null,
       status: 'new'
     });
     taskForm.reset();                               // очистить форму

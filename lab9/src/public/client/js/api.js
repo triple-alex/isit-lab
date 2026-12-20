@@ -45,28 +45,9 @@ async function checkResponse(response, isLogin) {
 
   const error = new Error(data.error || 'Ошибка сервера: ' + response.status);
   error.status = response.status;
-  // TODO 3.3  Ошибки полей. Сервер при ошибке проверки (код 422) присылает {"error": "...", "errors": {"поле": "сообщение"}}.
-  //           Клиент из лабораторной работы №5 ждёт поле fields, поэтому ошибки до пользователя не доходят. Два места:
-  //             — api.js, checkResponse(): error.fields = data.errors || {};
-  //             — app.js, showFieldErrors(): для каждого поля показать сообщение в блоке ошибок рядом с ним: ERROR_IDS[имя поля] даёт id блока,
-  //               setError(id, текст) выводит текст.
-  //           Подсказка:
-  //              error.fields = data.errors || {};          // сервер присылает объект { поле: сообщение }
-  //           ✔ Проверка: в консоли браузера: createTask({title: 'Да', project_id: 77, priority: 'high', status: 'new'}).catch(e => console.log(e.fields))
-  //             — выводится {title: "...", project_id: "..."}. Ошибка под полем: в DevTools → Elements измените value у <option> проекта на 999
-  //             и нажмите «Создать задачу»: под списком появится «Проекта с таким номером нет».
-  error.fields = data.fields;                // так отвечал учебный сервер из лабораторной работы №5
+  error.fields = data.errors || {};
 
-  // TODO 4.1  Сессия истекла. Токен перестаёт действовать (срок вышел, администратор отозвал, пользователь вышел на другой вкладке),
-  //           и сервер отвечает 401. Клиент должен не показывать «ошибку сервера», а вернуть пользователя ко входу. Два места:
-  //             — api.js, checkResponse(): если код 401 и это не вход (isLogin) — вызвать handleUnauthorized();
-  //             — app.js, handleUnauthorized(): удалить из localStorage token и user, показать экран входа showScreen('login')
-  //               и написать «Сессия истекла. Войдите снова.» в блок setError('login', ...).
-  //           Подсказка:
-  //              if (response.status === 401 && !isLogin) {  // токен недействителен: срок вышел или токен отозван
-  //                handleUnauthorized();                     // эта функция написана в app.js
-  //              }
-  //           ✔ Проверка: войдите, в консоли выполните localStorage.setItem('token', 'bad') и нажмите «Обновить»: откроется экран входа с сообщением «Сессия истекла».
+  if (response.status === 401 && !isLogin) handleUnauthorized();
 
   throw error;
 }
@@ -113,23 +94,9 @@ async function getProjects() {
 
 // GET /api/tasks?sort=-id&status=new&q=текст
 async function getTasks(status, text) {
-  // TODO 3.1  Контракт запроса списка. В лабораторной работе №5 клиент просил сортировку так: ?_sort=id&_order=desc.
-  //           Настоящий сервер понимает sort=-id (TaskRepository::search). Измените сборку адреса:
-  //             — адрес начинается с API_BASE + '/api/tasks?sort=-id';
-  //             — значения фильтров обязательно оборачивайте в encodeURIComponent: знаки & # + и пробелы иначе ломают адрес.
-  //           Подсказка:
-  //              let url = API_BASE + '/api/tasks?sort=-id';              // sort=-id: новые задачи сверху
-  //              if (status !== '') {
-  //                url = url + '&status=' + encodeURIComponent(status);
-  //              }
-  //              if (text !== '') {
-  //                url = url + '&q=' + encodeURIComponent(text);          // encodeURIComponent: знаки & # + и пробелы иначе ломают адрес
-  //              }
-  //           ✔ Проверка: откройте клиент, войдите; в Network (F12) запрос списка выглядит как /api/tasks?sort=-id; новые задачи — сверху;
-  //             введите в поиске «форм» — через долю секунды в таблице остаётся одна задача.
-  let url = API_BASE + '/api/tasks?_sort=id&_order=desc';  // так просил сортировку учебный сервер из лабораторной работы №5
+  let url = API_BASE + '/api/tasks?sort=-id';
   if (status !== '') {
-    url = url + '&status=' + status;
+    url = url + '&status=' + encodeURIComponent(status);
   }
   if (text !== '') {
     url = url + '&q=' + encodeURIComponent(text);
