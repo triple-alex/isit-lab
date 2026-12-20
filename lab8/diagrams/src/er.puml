@@ -1,0 +1,69 @@
+@startuml er
+hide circle
+skinparam linetype ortho
+skinparam dpi 155
+skinparam defaultFontName Arial
+skinparam shadowing false
+skinparam class {
+    BackgroundColor #FFFFFF
+    BorderColor #355070
+    ArrowColor #355070
+    HeaderBackgroundColor #E8F0FE
+}
+
+entity "readers\nЧитатели" as readers {
+    * id : SERIAL <<PK>>
+    --
+    * name : VARCHAR(100)
+    * card_number : VARCHAR(20) <<UNIQUE>>
+}
+
+entity "reader_profiles\nКонтакты" as reader_profiles {
+    * reader_id : INTEGER <<PK, FK>>
+    --
+    * email : VARCHAR(255) <<UNIQUE>>
+    phone : VARCHAR(20)
+}
+
+entity "books\nКниги" as books {
+    * id : SERIAL <<PK>>
+    --
+    * title : VARCHAR(200)
+    * year : INTEGER <<CHECK>>
+    * genre : VARCHAR(100)
+}
+
+entity "authors\nАвторы" as authors {
+    * id : SERIAL <<PK>>
+    --
+    * name : VARCHAR(100)
+}
+
+entity "book_authors\nАвторы книг" as book_authors {
+    * book_id : INTEGER <<PK, FK>>
+    * author_id : INTEGER <<PK, FK>>
+}
+
+entity "borrows\nВыдачи" as borrows {
+    * id : SERIAL <<PK>>
+    --
+    * reader_id : INTEGER <<FK>>
+    * book_id : INTEGER <<FK>>
+    * due_date : DATE
+    * status : VARCHAR(20) <<CHECK>>
+}
+
+entity "reminders\nНапоминания" as reminders {
+    * id : SERIAL <<PK>>
+    --
+    * borrow_id : INTEGER <<FK>>
+    * sent_at : TIMESTAMP
+}
+
+readers ||--o| reader_profiles
+readers ||--o{ borrows
+books ||--o{ borrows
+books ||--o{ book_authors
+authors ||--o{ book_authors
+borrows ||--o{ reminders
+@enduml
