@@ -25,14 +25,15 @@ INSERT INTO books (title, year, genre) VALUES
 INSERT INTO book_authors (book_id, author_id) VALUES
     (1, 1), (2, 2), (3, 3), (4, 4), (5, 2), (6, 2), (7, 5);
 
+-- Сроки открытых выдач отсчитываются от дня загрузки данных.
 INSERT INTO borrows (reader_id, book_id, due_date, status) VALUES
-    (1, 1, '2026-11-01', 'issued'),
+    (1, 1, CURRENT_DATE + 7, 'issued'),
     (2, 2, '2026-10-10', 'overdue'),
     (3, 3, '2026-10-15', 'returned'),
-    (3, 4, '2026-11-05', 'issued'),
+    (3, 4, CURRENT_DATE + 10, 'issued'),
     (2, 5, '2026-10-08', 'overdue'),
     (1, 6, '2026-10-16', 'returned'),
-    (2, 7, '2026-11-08', 'issued');
+    (2, 7, CURRENT_DATE + 14, 'issued');
 
 INSERT INTO reminders (borrow_id, sent_at) VALUES
     (2, '2026-10-09 09:00'), (2, '2026-10-11 09:00'), (5, '2026-10-09 09:00');
