@@ -13,13 +13,13 @@
 Пример тела запроса на вход.
 
 ```json
-{"email":"anna@example.com","password":"123456"}
+{"email":"vika@example.com","password":"123456"}
 ```
 
 Токен состоит из 64 шестнадцатеричных символов и действует два часа. Поле `expires_at` содержит дату и время окончания действия в формате ISO 8601. Для всех остальных запросов нужен заголовок `Authorization: Bearer <токен>`. Поле `user` при входе и ответ `GET /api/auth/me` имеют одинаковый формат.
 
 ```json
-{"id":1,"name":"Анна Петрова","email":"anna@example.com","role":"admin"}
+{"id":1,"name":"Вика","email":"vika@example.com","role":"admin"}
 ```
 
 ## Ресурсы и права
@@ -45,13 +45,13 @@ GET возвращает массив записей или одну запис�
 Пример `POST /api/borrows` на исходных данных.
 
 ```json
-{"reader_id":3,"book_id":5,"due_date":"2030-01-20"}
+{"reader_id":3,"book_id":5,"due_date":"2027-01-20"}
 ```
 
 Ответ 201 с заголовком `Location: /api/borrows/8`.
 
 ```json
-{"id":8,"reader_id":3,"book_id":5,"due_date":"2030-01-20","status":"issued","reader_name":"Смирнова Анна Сергеевна","book_title":"Евгений Онегин"}
+{"id":8,"reader_id":3,"book_id":5,"due_date":"2027-01-20","status":"issued","reader_name":"Смирнова Анна Сергеевна","book_title":"Евгений Онегин"}
 ```
 
 Для возврата достаточно отправить `{"status":"returned"}` на `PATCH /api/borrows/8`. В ответе изменится только состояние. После `DELETE /api/borrows/8` запрос этой записи вернёт 404.

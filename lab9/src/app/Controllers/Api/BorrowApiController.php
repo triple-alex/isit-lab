@@ -107,7 +107,7 @@ final class BorrowApiController
         $date = $data['due_date'] ?? null;
         if (!is_string($date) || !preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts)
             || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
-            $errors['due_date'] = 'Укажите корректную дату возврата в формате ГГГГ-ММ-ДД';
+            $errors['due_date'] = 'Укажите корректную дату возврата';
         }
         if (!in_array($data['status'] ?? null, ['issued', 'overdue', 'returned'], true)) {
             $errors['status'] = 'Допустимые состояния: issued, overdue, returned';

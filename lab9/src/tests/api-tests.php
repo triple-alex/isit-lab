@@ -105,11 +105,11 @@ section('1. Вход и защита API');
 foreach (['borrows', 'readers', 'books', 'auth/me'] as $path) {
     expectStatus("GET /api/$path без токена", 401, call('GET', "/api/$path"));
 }
-expectStatus('Неверный пароль', 401, call('POST', '/api/auth/login', ['email' => 'anna@example.com', 'password' => '000000']));
+expectStatus('Неверный пароль', 401, call('POST', '/api/auth/login', ['email' => 'vika@example.com', 'password' => '000000']));
 expectStatus('Пустые поля', 422, call('POST', '/api/auth/login', []));
 expectStatus('Повреждённый JSON', 400, call('POST', '/api/auth/login', null, null, '{'));
 
-$r = call('POST', '/api/auth/login', ['email' => 'anna@example.com', 'password' => '123456']);
+$r = call('POST', '/api/auth/login', ['email' => 'vika@example.com', 'password' => '123456']);
 expectStatus('Вход администратора', 200, $r);
 $admin = $r['json']['token'] ?? '';
 check('Срок действия два часа', abs(strtotime($r['json']['expires_at'] ?? '') - time() - 7200) < 10);
@@ -122,7 +122,7 @@ check('В базе только хеш токена', strlen($admin) === 64
     && $db->query('SELECT token_hash FROM auth_tokens')->fetchColumn() === hash('sha256', $admin));
 
 section('2. Права и выборки');
-$user = login('igor@example.com');
+$user = login('alexey@example.com');
 expectStatus('Библиотекарь не удаляет выдачу', 403, call('DELETE', '/api/borrows/1', null, $user));
 expectStatus('Библиотекарь не создаёт книгу', 403, call('POST', '/api/books', [], $user));
 expectStatus('Библиотекарь не меняет читателя', 403, call('PATCH', '/api/readers/1', [], $user));
@@ -139,7 +139,7 @@ check('Недопустимый метод и Allow', $r['status'] === 405 && is
 section('3. Работа с выдачами');
 $r = call('POST', '/api/borrows', ['reader_id' => 999], $user);
 check('422 и ошибки трёх полей', $r['status'] === 422 && isset($r['json']['errors']['reader_id'], $r['json']['errors']['book_id'], $r['json']['errors']['due_date']));
-$data = ['reader_id' => 1, 'book_id' => 2, 'due_date' => '2030-01-20'];
+$data = ['reader_id' => 1, 'book_id' => 2, 'due_date' => '2027-01-20'];
 $r = call('POST', '/api/borrows', $data, $user);
 expectStatus('POST /api/borrows', 201, $r);
 $id = $r['json']['id'] ?? 0;

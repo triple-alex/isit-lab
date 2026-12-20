@@ -25,7 +25,6 @@ const password = document.getElementById('login-password');
 let user;
 let lastRequest = 0;
 let searchTimer;
-const previousStatus = new Map();
 
 // Вспомогательные функции
 function showInfo(text, isError) {
@@ -57,7 +56,8 @@ function createBorrowRow(borrow) {
   addCell(row, STATUS_NAMES[borrow.status]);
 
   row.setAttribute('data-id', borrow.id);
-  row.setAttribute('data-status', borrow.status);
+  row.dataset.status = borrow.status;
+  row.dataset.dueDate = borrow.due_date;
   row.classList.toggle('returned', borrow.status === 'returned');
   row.classList.toggle('overdue', borrow.status === 'overdue');
 
@@ -84,13 +84,17 @@ function createBorrowRow(borrow) {
 
 async function onReturnClick(event) {
   const button = event.currentTarget;
-  const { id, status } = button.closest('tr').dataset;
+  const { id, status, dueDate } = button.closest('tr').dataset;
   const undo = status === 'returned';
-  const next = undo ? previousStatus.get(id) || 'issued' : 'returned';
+  let next = 'returned';
+  if (undo) {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    next = new Date(dueDate + 'T00:00:00') < today ? 'overdue' : 'issued';
+  }
   button.disabled = true;
   try {
     await request('/borrows/' + id, 'PATCH', { status: next });
-    if (!undo) previousStatus.set(id, status);
     await refreshList(undo ? 'Отметка о возврате отменена' : 'Возврат отмечен');
   } catch (error) {
     showInfo(error.message, true);
@@ -104,7 +108,6 @@ async function onDeleteClick(event) {
   if (!confirm('Удалить выдачу №' + id + '?')) return;
   try {
     await request('/borrows/' + id, 'DELETE');
-    previousStatus.delete(id);
     await refreshList('Выдача удалена');
   } catch (error) {
     showInfo(error.message, true);
@@ -165,7 +168,6 @@ function showLogin(message = '') {
   user = null;
   lastRequest++;
   clearTimeout(searchTimer);
-  previousStatus.clear();
   borrowBody.replaceChildren();
   bookInput.replaceChildren();
   readerInput.replaceChildren();
