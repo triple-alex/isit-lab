@@ -43,30 +43,18 @@ final class Cache
             return null;
         }
         if (self::$redis === null) {
-            // TODO 1.1  Подключение к Redis. Метод Cache::redis() должен создать соединение phpredis и вернуть его (или null, если подключиться нельзя):
-            //             1) $redis = new Redis(); $redis->connect(host, port, таймаут): параметры лежат в config('cache'); таймаут короткий (0,5 с),
-            //                чтобы недоступный Redis не «вешал» приложение;
-            //             2) $redis->setOption(Redis::OPT_PREFIX, префикс): ко всем ключам автоматически добавится «taskapp:», и ключи приложения
-            //                не смешаются с чужими;
-            //             3) $redis->ping(): проверка, что сервер отвечает;
-            //             4) если подключиться не удалось (RedisException), запишите ошибку в журнал, запомните неудачу (self::$failed = true) и верните null:
-            //                приложение должно работать и без кеша.
-            //           Подсказка:
-            //              try {
-            //                  $c = config('cache');
-            //                  $redis = new Redis();
-            //                  $redis->connect($c['host'], $c['port'], $c['timeout']);   // подключение с коротким таймаутом
-            //                  $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);       // префикс ключей: taskapp:
-            //                  $redis->ping();                                           // проверяем, что сервер отвечает
-            //                  self::$redis = $redis;
-            //              } catch (RedisException $e) {
-            //                  self::$failed = true;                                     // Redis недоступен: работаем без кеша, но не падаем
-            //                  error_log('Redis недоступен: ' . $e->getMessage());
-            //                  return null;
-            //              }
-            //           ✔ Проверка: php bin/redis-check.php — «Redis отвечает: PONG, версия 7.x»;
-            //             REDIS_PORT=1 php bin/redis-check.php — сообщение «Redis недоступен», код завершения 1.
-            return null;                                                  // пока без Redis: приложение работает как в лабораторной №9
+            try {
+                $c = config('cache');
+                $redis = new Redis();
+                $redis->connect($c['host'], $c['port'], $c['timeout']);
+                $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);
+                $redis->ping();
+                self::$redis = $redis;
+            } catch (RedisException $e) {
+                self::$failed = true;
+                error_log('Redis недоступен: ' . $e->getMessage());
+                return null;
+            }
         }
         return self::$redis;
     }
