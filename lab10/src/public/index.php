@@ -23,10 +23,8 @@ $router = new App\Core\Router();
 require BASE_PATH . '/routes/web.php';
 
 try {
-    // Охранник: весь API, кроме входа, доступен только с действительным токеном.
-    // Проверка стоит здесь, в одном месте, чтобы нельзя было забыть защитить новый адрес.
     if (is_api_request() && !is_public_api()) {
-        require_auth();                                    // нет токена — ответ 401, дальше код не идёт
+        require_auth();
     }
     $router->dispatch($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI']);
 } catch (Throwable $e) {

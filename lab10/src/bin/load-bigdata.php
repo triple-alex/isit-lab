@@ -1,5 +1,5 @@
 <?php
-// bin/load-bigdata.php — добавляет в базу 500 000 задач для измерений (sql/bigdata.sql) и очищает кеш.
+// bin/load-bigdata.php — добавляет в базу 200 000 выдач для измерений (sql/bigdata.sql) и очищает кеш.
 // Запуск:  php bin/load-bigdata.php
 // Вернуть небольшую базу:  php bin/reset-db.php
 
@@ -13,8 +13,8 @@ require APP_PATH . '/helpers.php';
 $pdo = App\Core\Database::connection();
 $start = microtime(true);
 $pdo->exec(file_get_contents(BASE_PATH . '/sql/bigdata.sql'));
-$total = (int) $pdo->query('SELECT COUNT(*) FROM tasks')->fetchColumn();
-printf("загружено за %.1f с, задач в базе: %d\n", microtime(true) - $start, $total);
+$total = (int) $pdo->query('SELECT COUNT(*) FROM borrows')->fetchColumn();
+printf("загружено за %.1f с, выдач в базе: %d\n", microtime(true) - $start, $total);
 
 App\Core\Cache::flushApp();
 echo "кеш очищен\n";

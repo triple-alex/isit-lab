@@ -1,9 +1,8 @@
 <?php
-// bin/reset-db.php — возвращает базу данных к исходному состоянию: выполняет sql/schema.sql и sql/seed.sql
-// и очищает кеш приложения в Redis (иначе в кеше остались бы данные прежней базы).
+// bin/reset-db.php — возвращает базу данных к исходному состоянию: выполняет sql/schema.sql и sql/seed.sql.
 // Запуск:  php bin/reset-db.php
 // Тесты и эксперименты меняют данные; после них базу удобно вернуть одной командой.
-// Внимание: таблицы users, projects, tasks и auth_tokens удаляются и создаются заново.
+// Внимание: учебные таблицы library10 удаляются и создаются заново.
 
 declare(strict_types=1);
 
@@ -13,10 +12,11 @@ require APP_PATH . '/autoload.php';
 require APP_PATH . '/helpers.php';
 
 $pdo = App\Core\Database::connection();
+if ($pdo->query('SELECT current_database()')->fetchColumn() !== 'library10') {
+    throw new RuntimeException('Сброс разрешён только в базе library10');
+}
 foreach (['schema', 'seed'] as $name) {
     $pdo->exec(file_get_contents(BASE_PATH . '/sql/' . $name . '.sql'));   // exec выполняет весь файл целиком
     echo 'выполнен sql/' . $name . '.sql' . PHP_EOL;
 }
-
-$removed = App\Core\Cache::flushApp();
-echo 'кеш очищен (удалено ключей: ' . $removed . ')' . PHP_EOL;
+App\Core\Cache::flushApp();

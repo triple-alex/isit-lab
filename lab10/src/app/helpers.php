@@ -77,7 +77,7 @@ function json_input(): array
     return $data;
 }
 
-// ---------- Авторизация (ГОТОВО, кроме public_user) ----------
+// ---------- Авторизация ----------
 
 // Токен из заголовка «Authorization: Bearer <токен>» или null, если заголовка нет.
 function bearer_token(): ?string
@@ -110,7 +110,7 @@ function require_auth(): array
 }
 
 // Требует вход и одну из ролей: роль не подходит — ответ 403 и завершение работы.
-//   require_role('manager');
+//   require_role('admin');
 function require_role(string ...$roles): array
 {
     $user = require_auth();
@@ -129,7 +129,7 @@ function is_public_api(): bool
 // Запись участника без секретных полей: её можно отправлять клиенту.
 function public_user(array $user): array
 {
-    unset($user['password_hash']);                         // хеш пароля клиенту не нужен и опасен
+    unset($user['password_hash']);
     return $user;
 }
 
@@ -144,7 +144,11 @@ function send_cors_headers(): void
         header('Vary: Origin');
         header('Access-Control-Allow-Headers: Authorization, Content-Type');
         header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-        header('Access-Control-Expose-Headers: X-Total-Count, X-Cache');   // эти заголовки сможет прочитать JavaScript клиента
         header('Access-Control-Max-Age: 600');
     }
+}
+
+function api_id(string $value): int
+{
+    return filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 2147483647]]) ?: 0;
 }

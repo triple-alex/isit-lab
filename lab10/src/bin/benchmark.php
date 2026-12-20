@@ -24,29 +24,22 @@ require APP_PATH . '/helpers.php';
 // ---------------------------------------------------------------------
 // Настройки
 // ---------------------------------------------------------------------
-$options = getopt('', ['url::', 'n::', 'c::', 'd::']);
-$base = rtrim((string) ($options['url'] ?? 'http://localhost:8000'), '/');
+$options = getopt('', ['url::', 'n::', 'c::', 'd::', 'workers::']);
+$base = rtrim((string) ($options['url'] ?? 'http://127.0.0.1:8010'), '/');
 $n = max(5, (int) ($options['n'] ?? 40));                  // запросов на сценарий (последовательно)
 $c = max(1, (int) ($options['c'] ?? 8));                   // сколько запросов выполнять одновременно
 $d = max(1, (int) ($options['d'] ?? 3));                   // сколько секунд длится нагрузка при измерении пропускной способности
 
 // Сценарии: что именно измеряем. Каждый — название и адрес.
+$workers = max(1, (int) ($options['workers'] ?? 1));
 $scenarios = [
-    ['Список проектов',              '/api/projects'],
-    ['Карточка задачи',              '/api/tasks/250000'],
-    ['Список задач (последние 100)', '/api/tasks?sort=-id'],
-    ['Поиск по названию',            '/api/tasks?q=' . rawurlencode('задача №4999')],
-    ['Отчёт по проектам',            '/api/reports/summary'],
+    ['Каталог книг', '/api/books'],
+    ['Выдача №100000', '/api/borrows/100000'],
+    ['Выдачи читателя', '/api/borrows?reader_id=2'],
+    ['Просроченные выдачи читателя', '/api/borrows?reader_id=2&status=overdue'],
+    ['Поиск книги', '/api/borrows?q=' . rawurlencode('Дубровский')],
 ];
-$scenarios[] = ['Задачи второго проекта', '/api/tasks?project_id=2'];
-$scenarios[] = ['Страница задач', '/api/tasks?offset=100&limit=50'];
 
-
-// ---------------------------------------------------------------------
-// Инструменты (ГОТОВО)
-// ---------------------------------------------------------------------
-
-// Один запрос. Возвращает ['ms' => время в миллисекундах, 'status' => код ответа, 'cache' => значение X-Cache, 'total' => X-Total-Count]
 function request(string $url, ?string $token, bool $bypass = false): array
 {
     $headers = ['Accept: application/json'];
@@ -67,10 +60,8 @@ function request(string $url, ?string $token, bool $bypass = false): array
     }
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $head = substr($response, 0, curl_getinfo($ch, CURLINFO_HEADER_SIZE));
-    curl_close($ch);
     preg_match('/^x-cache:\s*(\S+)/mi', $head, $m);
-    preg_match('/^x-total-count:\s*(\d+)/mi', $head, $t);
-    return ['ms' => $ms, 'status' => $status, 'cache' => $m[1] ?? '-', 'total' => isset($t[1]) ? (int) $t[1] : null,
+    return ['ms' => $ms, 'status' => $status, 'cache' => $m[1] ?? '-',
             'body' => substr($response, strlen($head))];
 }
 
@@ -91,13 +82,19 @@ function sequential(string $url, ?string $token, int $count, bool $bypass): arra
 }
 
 // Нагрузка в течение $seconds секунд: всё время идут $concurrency одновременных запросов. Возвращает запросов в секунду.
-function parallel(string $url, ?string $token, float $seconds, int $concurrency, bool $bypass): float
+function parallel(string $url, ?string $token, float $seconds, int $concurrency, int $workers, bool $bypass): float
 {
     $headers = ['Accept: application/json', 'Authorization: Bearer ' . $token] + ($bypass ? [2 => 'X-Cache-Mode: off'] : []);
     $multi = curl_multi_init();
-    $add = function () use ($url, $headers, $multi): void {
+    // В Windows каждому процессу PHP соответствует свой порт.
+    $port = parse_url($url, PHP_URL_PORT);
+    $add = function (int $slot) use ($url, $headers, $multi, $port, $workers): void {
         $ch = curl_init($url);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers, CURLOPT_TIMEOUT => 120]);
+        if ($workers > 1) {
+            curl_setopt($ch, CURLOPT_PORT, $port + $slot % $workers);
+            curl_setopt($ch, CURLOPT_PRIVATE, (string) $slot);
+        }
         curl_multi_add_handle($multi, $ch);
     };
     $done = 0;
@@ -105,32 +102,34 @@ function parallel(string $url, ?string $token, float $seconds, int $concurrency,
     $start = hrtime(true);
     $deadline = $start + (int) ($seconds * 1e9);
     for ($i = 0; $i < $concurrency; $i++) {
-        $add();
+        $add($i);
         $inFlight++;
     }
     while ($inFlight > 0) {
         curl_multi_exec($multi, $running);
         curl_multi_select($multi, 0.05);
         while ($info = curl_multi_info_read($multi)) {
+            $slot = curl_getinfo($info['handle'], CURLINFO_PRIVATE);
+            if ($info['result'] !== CURLE_OK || curl_getinfo($info['handle'], CURLINFO_HTTP_CODE) !== 200) {
+                throw new RuntimeException("Ошибка запроса $url при нагрузке");
+            }
             curl_multi_remove_handle($multi, $info['handle']);
-            curl_close($info['handle']);
             $done++;
             $inFlight--;
             if (hrtime(true) < $deadline) {          // время ещё не вышло: сразу отправляем следующий запрос
-                $add();
+                $add((int) $slot);
                 $inFlight++;
             }
         }
     }
     $elapsed = (hrtime(true) - $start) / 1e9;
-    curl_multi_close($multi);
     return $done / $elapsed;
 }
 
 function percentile(array $values, float $p): float
 {
     sort($values);
-    return $values[(int) min(count($values) - 1, floor($p * count($values)))];
+    return $values[(int) min(count($values) - 1, ceil($p * count($values)) - 1)];
 }
 function avg(array $values): float
 {
@@ -138,7 +137,7 @@ function avg(array $values): float
 }
 function fmt(float $ms): string
 {
-    return $ms >= 10 ? number_format($ms, 0, ',', '') : number_format($ms, 1, ',', '');
+    return number_format($ms, 1, ',', '');
 }
 
 // ---------------------------------------------------------------------
@@ -147,20 +146,18 @@ function fmt(float $ms): string
 
 // Входим руководителем и получаем токен
 $ch = curl_init($base . '/api/auth/login');
-curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode(['email' => 'anna@example.com', 'password' => '123456'])]);
+curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode(['email' => 'vika@example.com', 'password' => '123456'])]);
 $login = json_decode((string) curl_exec($ch), true);
-curl_close($ch);
 $token = $login['token'] ?? null;
 if ($token === null) {
     fwrite(STDERR, "Не удалось войти. Запущен ли сервер ($base) и загружена ли база (php bin/reset-db.php)?\n");
     exit(2);
 }
 
-$check = request($base . '/api/tasks?limit=1', $token);
-$total = $check['total'] ?? 0;
-echo "Сервер: $base. Задач в базе: $total. Запросов на сценарий: $n, нагрузка: $c одновременно в течение $d с.\n";
+$total = (int) App\Core\Database::connection()->query('SELECT COUNT(*) FROM borrows')->fetchColumn();
+echo "Сервер: $base, процессов: $workers. Выдач в базе: $total. Запросов на сценарий: $n, нагрузка: $c одновременно в течение $d с.\n";
 if ($total < 100000) {
-    echo "ВНИМАНИЕ: задач меньше 100 000, различия будут почти незаметны. Загрузите данные: php bin/load-bigdata.php\n";
+    echo "ВНИМАНИЕ: выдач меньше 100 000, различия будут почти незаметны. Загрузите данные: php bin/load-bigdata.php\n";
 }
 if (App\Core\Cache::redis() === null) {
     echo "ВНИМАНИЕ: Redis недоступен для этого скрипта, очистить кеш перед измерением нельзя (php bin/redis-check.php).\n";
@@ -176,9 +173,12 @@ foreach ($scenarios as [$name, $path]) {
     sequential($url, $token, 3, true);
 
     // 1. Без кеша
-    [$plain, ] = sequential($url, $token, $n, true);
+    [$plain, $modes] = sequential($url, $token, $n, true);
 
     // 2. С кешем: сначала очистка, первый запрос — холодный
+    if (array_unique($modes) !== ['BYPASS']) {
+        throw new RuntimeException('Проверьте режим обхода кеша');
+    }
     App\Core\Cache::flushApp();
     [$cached, $caches] = sequential($url, $token, $n, false);
     $cold = $cached[0];
@@ -186,8 +186,8 @@ foreach ($scenarios as [$name, $path]) {
     $hits = count(array_filter(array_slice($caches, 1), fn(string $s): bool => $s === 'HIT'));
 
     // 3. Пропускная способность (кеш тёплый)
-    $rpsPlain = parallel($url, $token, $d, $c, true);
-    $rpsCached = parallel($url, $token, $d, $c, false);
+    $rpsPlain = parallel($url, $token, $d, $c, $workers, true);
+    $rpsCached = parallel($url, $token, $d, $c, $workers, false);
 
     $rows[] = [
         'name' => $name, 'plain_avg' => avg($plain), 'plain_p95' => percentile($plain, 0.95),
@@ -208,6 +208,7 @@ echo "\nПроверка кеша: ";
 $bad = array_filter($rows, fn(array $r): bool => $r['hits'] < $r['warm_count'] || $r['first'] !== 'MISS');
 if ($bad) {
     echo "у сценариев «" . implode('», «', array_column($bad, 'name')) . "» не все повторные запросы дали HIT (или первый не был MISS). Кеш подключён не полностью?\n";
+    exit(1);
 } else {
-    echo "у всех сценариев первый запрос — MISS, остальные — HIT.\n";
+    echo "у всех сценариев первый запрос дал MISS, остальные дали HIT.\n";
 }
