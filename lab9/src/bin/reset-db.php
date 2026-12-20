@@ -2,7 +2,7 @@
 // bin/reset-db.php — возвращает базу данных к исходному состоянию: выполняет sql/schema.sql и sql/seed.sql.
 // Запуск:  php bin/reset-db.php
 // Тесты и эксперименты меняют данные; после них базу удобно вернуть одной командой.
-// Внимание: таблицы users, projects, tasks и auth_tokens удаляются и создаются заново.
+// Внимание: учебные таблицы library9 удаляются и создаются заново.
 
 declare(strict_types=1);
 
@@ -12,6 +12,9 @@ require APP_PATH . '/autoload.php';
 require APP_PATH . '/helpers.php';
 
 $pdo = App\Core\Database::connection();
+if ($pdo->query('SELECT current_database()')->fetchColumn() !== 'library9') {
+    throw new RuntimeException('Сброс разрешён только в базе library9');
+}
 foreach (['schema', 'seed'] as $name) {
     $pdo->exec(file_get_contents(BASE_PATH . '/sql/' . $name . '.sql'));   // exec выполняет весь файл целиком
     echo 'выполнен sql/' . $name . '.sql' . PHP_EOL;
