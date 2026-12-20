@@ -1,51 +1,44 @@
--- =====================================================================
--- Лабораторная работа №8. Часть 4. CRUD-операции
--- Запуск в psql:  \i /sql/04_crud.sql   (после 02_seed.sql)
--- Рядом с каждым запросом указан адрес REST API из лабораторной работы №7,
--- который будет выполнять этот запрос, когда API подключится к базе.
--- =====================================================================
+\echo POST /api/borrows
+INSERT INTO borrows (reader_id, book_id, due_date)
+VALUES (1, 5, '2027-01-20')
+RETURNING id AS borrow_id \gset
 
--- ---------------------------------------------------------------------
--- CREATE (INSERT) — ГОТОВО, образец
--- ---------------------------------------------------------------------
-\echo '=== INSERT: создать задачу (POST /api/tasks) ==='
--- RETURNING возвращает созданную строку сразу, отдельный SELECT не нужен.
--- \gset сохраняет номер новой задачи в переменную psql :task_id — она нужна в запросах ниже.
-INSERT INTO tasks (project_id, assignee_id, title, priority, due_date)
-VALUES (1, 2, 'Подключить базу данных к API', 'high', '2026-11-15')
-RETURNING id AS task_id \gset
-SELECT id, project_id, assignee_id, title, status, priority, due_date
-FROM tasks WHERE id = :task_id;
+\echo GET /api/borrows/:borrow_id
+SELECT * FROM borrows WHERE id = :borrow_id;
 
-INSERT INTO task_tags (task_id, tag_id) VALUES (:task_id, 2), (:task_id, 4);
-SELECT id, title, status, priority, due_date
-FROM tasks
-WHERE status = 'in_progress'
-ORDER BY due_date;
-SELECT * FROM tasks WHERE id=5;
-SELECT t.id, t.title, p.title AS project, u.name AS assignee, t.status
-FROM tasks t
-JOIN projects p ON p.id = t.project_id
-LEFT JOIN users u ON u.id = t.assignee_id
-ORDER BY t.id;
-SELECT id,title FROM tasks WHERE assignee_id IS NULL;
-SELECT t.id, t.title, string_agg(g.name, ', ' ORDER BY g.name) AS tags
-FROM tasks t
-JOIN task_tags tt ON tt.task_id = t.id
-JOIN tags g       ON g.id = tt.tag_id
-GROUP BY t.id, t.title
-ORDER BY t.id;
+\echo PATCH /api/borrows/:borrow_id
+UPDATE borrows SET status = 'returned' WHERE id = :borrow_id RETURNING *;
 
-SELECT u.name, count(t.id) AS total, count(t.id) FILTER (WHERE t.status <> 'done') AS unfinished
-FROM users u LEFT JOIN tasks t ON t.assignee_id=u.id
-GROUP BY u.id,u.name;
+\echo DELETE /api/borrows/:borrow_id
+SELECT * FROM borrows WHERE id = :borrow_id;
+DELETE FROM borrows WHERE id = :borrow_id RETURNING id;
+SELECT count(*) AS rows_left FROM borrows WHERE id = :borrow_id;
 
-SELECT * FROM tasks WHERE id=:task_id;
-UPDATE tasks SET status = 'in_progress' WHERE id = :task_id RETURNING id, title, status;
+\echo GET /api/borrows?status=overdue&reader_id=2
+SELECT b.id, r.name, k.title AS book_title, b.due_date, b.status
+FROM borrows b
+JOIN readers r ON r.id = b.reader_id
+JOIN books k ON k.id = b.book_id
+WHERE b.status = 'overdue' AND b.reader_id = 2
+ORDER BY b.due_date;
 
-SELECT * FROM tasks WHERE id=:task_id;
-UPDATE tasks SET priority='medium',due_date=due_date+7 WHERE id=:task_id RETURNING *;
-SELECT * FROM tasks WHERE id=:task_id;
-DELETE FROM tasks WHERE id = :task_id RETURNING id, title;
-SELECT COUNT(*) AS tags_left FROM task_tags WHERE task_id = :task_id;
-DELETE FROM tasks WHERE id=:task_id;
+\echo GET /api/readers/1/borrows
+SELECT b.id, k.title AS book_title, b.due_date, b.status
+FROM borrows b JOIN books k ON k.id = b.book_id
+WHERE b.reader_id = 1
+ORDER BY b.id;
+
+\echo Книги Александра Пушкина
+SELECT a.name, k.title, k.year
+FROM authors a
+JOIN book_authors ba ON ba.author_id = a.id
+JOIN books k ON k.id = ba.book_id
+WHERE a.id = 2
+ORDER BY k.year;
+
+\echo Количество выдач по читателям
+SELECT r.name, count(b.id) AS total,
+       count(b.id) FILTER (WHERE b.status <> 'returned') AS not_returned
+FROM readers r LEFT JOIN borrows b ON b.reader_id = r.id
+GROUP BY r.id, r.name
+ORDER BY r.id;

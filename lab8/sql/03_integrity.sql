@@ -1,45 +1,32 @@
--- =====================================================================
--- Лабораторная работа №8. Часть 3. Проверка ссылочной целостности и ограничений
--- Каждый запрос ниже НАРУШАЕТ правило, и база должна его отклонить с ошибкой (ERROR).
--- Ошибка здесь — это успех: значит, ограничение работает.
--- Запуск в psql:  \i /sql/03_integrity.sql   (после 02_seed.sql)
--- \echo просто печатает строку, чтобы в выводе было видно, какая проверка идёт.
--- =====================================================================
+-- Первые восемь команд должны завершиться ошибкой. Запускать в psql без ON_ERROR_STOP.
+\echo 1. Несуществующий читатель
+INSERT INTO borrows (reader_id, book_id, due_date) VALUES (999, 1, '2027-01-20');
 
--- ГОТОВО (образец)
-\echo '--- 1. Задача в несуществующем проекте (FOREIGN KEY) ---'
-INSERT INTO tasks (project_id, title) VALUES (99, 'Задача без проекта');
--- ожидаемый ответ: ERROR: ... violates foreign key constraint "tasks_project_id_fkey"
+\echo 2. Недопустимое состояние
+INSERT INTO borrows (reader_id, book_id, due_date, status) VALUES (1, 1, '2027-01-20', 'lost');
 
--- ГОТОВО (образец)
-\echo '--- 2. Неизвестный статус задачи (CHECK) ---'
-INSERT INTO tasks (project_id, title, status) VALUES (1, 'Проверить статус', 'finished');
--- ожидаемый ответ: ERROR: ... violates check constraint "tasks_status_check"
+\echo 3. Не указан срок возврата
+INSERT INTO borrows (reader_id, book_id) VALUES (1, 1);
 
+\echo 4. Повтор номера билета
+INSERT INTO readers (name, card_number) VALUES ('Петров Иван', '001');
 
-\echo 3. Короткое название
-INSERT INTO tasks(project_id,title) VALUES (1,'Да');
-\echo 4. Нет названия
-INSERT INTO tasks(project_id,title) VALUES (1,NULL);
-\echo 5. Повтор почты
-INSERT INTO users(name,email) VALUES ('Анна','anna@example.com');
-\echo 6. Второй профиль
-INSERT INTO user_profiles(user_id) VALUES (1);
-\echo 7. Повтор тега
-INSERT INTO task_tags VALUES (1,1);
-\echo 8. Проект с задачами
-DELETE FROM projects WHERE id=1;
-\echo 9. Руководитель проекта
-DELETE FROM users WHERE id=1;
+\echo 5. Второй профиль читателя
+INSERT INTO reader_profiles (reader_id, email) VALUES (1, 'other@example.org');
 
+\echo 6. Повтор пары книга и автор
+INSERT INTO book_authors (book_id, author_id) VALUES (1, 1);
+
+\echo 7. Удаление читателя с выдачами
+DELETE FROM readers WHERE id = 1;
+
+\echo 8. Удаление книги с выдачами
+DELETE FROM books WHERE id = 2;
+
+\echo 9. Каскадное удаление напоминаний
 BEGIN;
-SELECT count(*) AS comments_before FROM comments WHERE task_id=1;
-DELETE FROM tasks WHERE id=1;
-SELECT count(*) AS comments_after FROM comments WHERE task_id=1;
+SELECT count(*) AS reminders_before FROM reminders WHERE borrow_id = 2;
+DELETE FROM borrows WHERE id = 2;
+SELECT count(*) AS reminders_after FROM reminders WHERE borrow_id = 2;
 ROLLBACK;
-
-BEGIN;
-DELETE FROM users WHERE id=4;
-SELECT id,title,assignee_id FROM tasks WHERE id IN (4,5);
-ROLLBACK;
-SELECT count(*) FROM tasks;
+SELECT count(*) AS reminders_restored FROM reminders WHERE borrow_id = 2;
