@@ -57,20 +57,10 @@ final class CachedTaskRepository extends TaskRepository
     //   $id — номер изменённой задачи (для добавления не нужен: у новой задачи ещё нет карточки в кеше)
     private function invalidate(?int $id = null): void
     {
-        // TODO 4.1  Инвалидация. Кеш — копия данных, и после изменения задачи она устаревает. Метод invalidate() вызывается при добавлении,
-        //           изменении и удалении задач. Что в нём нужно сделать:
-        //             — Cache::bump('tasks:version'): увеличить номер версии: ключи всех списков (в них входит версия) разом перестают
-        //               использоваться, а старые Redis удалит сам по истечении времени жизни;
-        //             — Cache::forget('report:summary'): отчёт считается по задачам и тоже устарел;
-        //             — если передан $id, Cache::forget("tasks:item:$id"): удалить карточку этой задачи.
-        //           Подсказка:
-        //              Cache::bump('tasks:version');                       // все списки устарели: их ключи содержат номер версии
-        //              Cache::forget('report:summary');                    // отчёт считается по задачам
-        //              if ($id !== null) {
-        //                  Cache::forget("tasks:item:$id");                // карточка этой задачи
-        //              }
-        //           ✔ Проверка: GET /api/tasks/2 (HIT), затем PATCH /api/tasks/2 с телом {"title": "Новое название"}, затем снова GET /api/tasks/2:
-        //             X-Cache: MISS и новое название в ответе (без инвалидации вы увидели бы старое!);
-        //             создайте задачу (POST /api/tasks) и запросите список: MISS и новая задача в списке; redis-cli GET taskapp:tasks:version — число выросло.
+        Cache::bump('tasks:version');
+        Cache::forget('report:summary');
+        if ($id !== null) {
+            Cache::forget("tasks:item:$id");
+        }
     }
 }

@@ -44,11 +44,6 @@ final class CachedProjectRepository extends ProjectRepository
     // Проекты изменились: копия списка устарела. Отчёт показывает названия проектов, поэтому он устарел тоже.
     private function invalidate(): void
     {
-        // TODO 4.2  То же для проектов: при добавлении, изменении и удалении проекта удалите из кеша список проектов и отчёт (в нём названия
-        //           проектов): Cache::forget('projects:all', 'report:summary').
-        //           Подсказка:
-        //              Cache::forget('projects:all', 'report:summary');
-        //           ✔ Проверка: GET /api/projects (HIT), создайте проект (POST /api/projects с телом {"title": "Новый проект"}), снова GET /api/projects:
-        //             X-Cache: MISS и новый проект в списке.
+        Cache::forget('projects:all', 'report:summary');
     }
 }
