@@ -66,21 +66,12 @@ final class Cache
         if ($redis === null) {
             return null;
         }
-        // TODO 2.1  Чтение и запись. В Redis значение — строка, а нам нужны массивы, поэтому при записи массив превращают в JSON, а при чтении обратно.
-        //             get($key)            — $redis->get($key) вернёт строку или false, если ключа нет; верните json_decode($raw, true) или null;
-        //             set($key, $v, $ttl)  — $redis->setex($key, $ttl, json_encode($v, JSON_UNESCAPED_UNICODE)): запись сразу со временем жизни
-        //                                    (TTL) в секундах; по его истечении Redis удалит ключ сам.
-        //           Работу с Redis оборачивайте в try/catch (RedisException): сбой кеша не должен ронять приложение.
-        //           Подсказка:
-        //              try {
-        //                  $raw = $redis->get($key);                                     // строка JSON или false, если ключа нет
-        //              } catch (RedisException $e) {
-        //                  return null;
-        //              }
-        //              return $raw === false ? null : json_decode($raw, true);
-        //           ✔ Проверка: php bin/cache-demo.php — первый get даёт NULL, после set — тот же массив;
-        //             docker compose exec redis redis-cli TTL taskapp:demo:value — число не больше 30 (если Redis запущен не в Docker: redis-cli TTL taskapp:demo:value).
-        return null;
+        try {
+            $raw = $redis->get($key);
+        } catch (RedisException $e) {
+            return null;
+        }
+        return $raw === false ? null : json_decode($raw, true);
     }
 
     // Кладёт значение в кеш на $ttl секунд. После этого срока Redis удалит ключ сам.
@@ -90,13 +81,10 @@ final class Cache
         if ($redis === null) {
             return;
         }
-        // TODO 2.1  (продолжение)  то же здесь (запись).
-        //           Подсказка:
-        //              try {
-        //                  $redis->setex($key, $ttl, json_encode($value, JSON_UNESCAPED_UNICODE));   // SET с временем жизни
-        //              } catch (RedisException $e) {
-        //                  // не получилось записать в кеш: не страшно, при следующем запросе попробуем снова
-        //              }
+        try {
+            $redis->setex($key, $ttl, json_encode($value, JSON_UNESCAPED_UNICODE));
+        } catch (RedisException $e) {
+        }
     }
 
     // Главный метод: «достань из кеша, а если там нет — получи из источника и положи в кеш».
@@ -107,26 +95,17 @@ final class Cache
             self::mark('BYPASS');                                         // кеша нет: просто идём в базу
             return $load();
         }
-        // TODO 2.2  Главный метод кеша: алгоритм из задания «проверить кеш, при промахе взять из базы, сохранить в Redis, вернуть».
-        //             1) $cached = self::get($key); если не null, это попадание: self::mark('HIT') и верните значение;
-        //             2) иначе вызовите $load(): это функция, которая достаёт данные из базы;
-        //             3) если результат не null, сохраните его: self::set($key, $value, $ttl) (отсутствие записи в кеш не кладём);
-        //             4) self::mark('MISS') и верните значение. Статус попадёт в заголовок ответа X-Cache.
-        //           Подсказка:
-        //              $cached = self::get($key);                                        // 1. проверить кеш
-        //              if ($cached !== null) {
-        //                  self::mark('HIT');                                            // попадание: база не нужна
-        //                  return $cached;
-        //              }
-        //              $value = $load();                                                 // 2. промах: получить из базы
-        //              if ($value !== null) {                                            //    (отсутствие записи в кеш не кладём)
-        //                  self::set($key, $value, $ttl);                                // 3. сохранить в Redis с временем жизни
-        //              }
-        //              self::mark('MISS');
-        //              return $value;                                                    // 4. вернуть данные
-        //           ✔ Проверка: php bin/cache-demo.php — три вызова remember: первый ≈ 1,0 с и статус MISS, второй и третий ≈ 0,000 с и статус HIT.
+        $cached = self::get($key);
+        if ($cached !== null) {
+            self::mark('HIT');
+            return $cached;
+        }
+        $value = $load();
+        if ($value !== null) {
+            self::set($key, $value, $ttl);
+        }
         self::mark('MISS');
-        return $load();                                                   // пока всегда идём в базу
+        return $value;
     }
 
     // Удаляет ключи из кеша (инвалидация: данные изменились, копия устарела).
