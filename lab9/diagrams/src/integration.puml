@@ -1,0 +1,19 @@
+@startuml integration
+skinparam dpi 160
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam componentStyle rectangle
+skinparam componentBackgroundColor #E8F0FE
+skinparam ArrowColor #355070
+skinparam componentBorderColor #355070
+skinparam databaseBackgroundColor #EDF4EF
+left to right direction
+
+component "Браузер\nФорма и таблица выдач\nHTML, CSS, JavaScript" as UI
+component "REST API на PHP\nМаршруты, авторизация,\nпроверка данных" as API
+component "Модели PHP\nPgRepository" as Model
+database "PostgreSQL\nlibrary9" as DB
+UI <--> API : Fetch\nHTTP, JSON
+API <--> Model : Вызовы\nметодов
+Model <--> DB : PDO\nSQL
+@enduml

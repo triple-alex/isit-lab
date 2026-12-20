@@ -1,0 +1,17 @@
+# Отдельная учебная база на localhost:55439.
+# Для смены порта задайте DB_PORT перед запуском Docker Compose и PHP.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: library9
+      POSTGRES_USER: lab9
+      POSTGRES_PASSWORD: secret
+    ports:
+      - "127.0.0.1:${DB_PORT:-55439}:5432"
+    volumes:
+      - ./sql:/sql
+      - pgdata9:/var/lib/postgresql/data
+
+volumes:
+  pgdata9:
