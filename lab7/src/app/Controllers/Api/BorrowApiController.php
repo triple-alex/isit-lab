@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers\Api;
+
+use App\Models\BorrowRepository;
+use App\Models\ReaderRepository;
+
+final class BorrowApiController
+{
+    private BorrowRepository $borrows;
+
+    public function __construct()
+    {
+        $this->borrows = new BorrowRepository();
+    }
+
+    public function index(): void
+    {
+        $status = $_GET['status'] ?? '';
+        $readerId = $_GET['reader_id'] ?? '';
+        $errors = [];
+        if (!is_string($status)) {
+            $errors['status'] = 'Укажите одно состояние';
+        }
+        if ($readerId !== '' && (!is_string($readerId) || api_id($readerId) === 0)) {
+            $errors['reader_id'] = 'Укажите номер читателя';
+        }
+        if ($errors) {
+            json_error('Ошибка проверки данных', 422, $errors);
+        }
+
+        $borrows = $readerId === '' ? $this->borrows->all() : $this->borrows->byReader(api_id($readerId));
+        if ($status !== '') {
+            $borrows = array_values(array_filter($borrows, fn(array $borrow): bool => $borrow['status'] === $status));
+        }
+        json_response($borrows);
+    }
+
+    public function show(string $id): void
+    {
+        $item = $this->borrows->find(api_id($id));
+        if ($item === null) {
+            json_error('Выдача не найдена', 404);
+        }
+        json_response($item);
+    }
+
+    public function store(): void
+    {
+        $data = json_input() + ['status' => 'issued'];
+        $errors = $this->validate($data);
+        if ($errors) {
+            json_error('Ошибка проверки данных', 422, $errors);
+        }
+
+        $item = $this->borrows->add($this->clean($data));
+        header('Location: /api/borrows/' . $item['id']);
+        json_response($item, 201);
+    }
+
+    public function update(string $id): void
+    {
+        $item = $this->borrows->find(api_id($id));
+        if ($item === null) {
+            json_error('Выдача не найдена', 404);
+        }
+
+        $data = array_merge($item, json_input());
+        $errors = $this->validate($data);
+        if ($errors) {
+            json_error('Ошибка проверки данных', 422, $errors);
+        }
+        json_response($this->borrows->update($item['id'], $this->clean($data)));
+    }
+
+    public function destroy(string $id): void
+    {
+        if (!$this->borrows->delete(api_id($id))) {
+            json_error('Выдача не найдена', 404);
+        }
+        no_content();
+    }
+
+    private function clean(array $data): array
+    {
+        return [
+            'reader_id' => $data['reader_id'],
+            'book_title' => trim($data['book_title']),
+            'due_date' => $data['due_date'],
+            'status' => $data['status'],
+        ];
+    }
+
+    private function validate(array $data): array
+    {
+        $errors = [];
+        if (!is_int($data['reader_id'] ?? null) || (new ReaderRepository())->find($data['reader_id']) === null) {
+            $errors['reader_id'] = 'Читателя с таким номером нет';
+        }
+        if (!is_string($data['book_title'] ?? null) || mb_strlen(trim($data['book_title'])) < 3) {
+            $errors['book_title'] = 'Название книги должно содержать не менее трёх символов';
+        }
+        $date = $data['due_date'] ?? null;
+        if (!is_string($date) || !preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            $errors['due_date'] = 'Укажите корректную дату возврата в формате ГГГГ-ММ-ДД';
+        }
+        if (!in_array($data['status'] ?? null, array_keys(config('borrow_statuses')), true)) {
+            $errors['status'] = 'Допустимые состояния: issued, overdue, returned';
+        }
+        return $errors;
+    }
+}
