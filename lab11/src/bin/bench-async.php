@@ -3,7 +3,7 @@
 //
 // Запуск (сервер и Redis должны работать; воркер нужен только для последнего замера, заказа отчёта, задание 5.1):
 //     php bin/bench-async.php                       # по 5 запросов на режим
-//     php bin/bench-async.php --n=10 --url=http://localhost:8000
+//     php bin/bench-async.php --n=10 --url=http://127.0.0.1:8011
 //
 // Скрипт под именем Игоря много раз меняет статус одной задачи (каждое изменение запускает уведомление).
 //   Режим «sync»: заголовок «X-Queue-Mode: sync» просит сервер выполнить уведомление прямо в запросе (так было бы без очереди).
@@ -18,7 +18,7 @@ require APP_PATH . '/autoload.php';
 require APP_PATH . '/helpers.php';
 
 $options = getopt('', ['url::', 'n::']);
-$base = rtrim((string) ($options['url'] ?? 'http://localhost:8000'), '/');
+$base = rtrim((string) ($options['url'] ?? 'http://127.0.0.1:8011'), '/');
 $n = max(2, (int) ($options['n'] ?? 5));
 
 // Один запрос. Возвращает [время в миллисекундах, код ответа, заголовок X-Job-Id]
@@ -43,7 +43,7 @@ function request(string $method, string $url, ?string $token, ?array $body = nul
     }
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $head = substr($response, 0, curl_getinfo($ch, CURLINFO_HEADER_SIZE));
-    curl_close($ch);
+    
     preg_match('/^x-job-id:\s*(\S+)/mi', $head, $m);
     return [$ms, $status, $m[1] ?? '-'];
 }
@@ -70,7 +70,7 @@ $rows = [];
 foreach (['sync' => ['X-Queue-Mode: sync'], 'async' => []] as $mode => $extra) {
     $times = [];
     for ($i = 0; $i < $n; $i++) {
-        $status = $i % 2 === 0 ? 'done' : 'in_progress';             // каждый раз другой статус: иначе уведомления не будет
+        $status = ($i + ($mode === 'async' ? $n : 0)) % 2 === 0 ? 'done' : 'in_progress';             // каждый раз другой статус: иначе уведомления не будет
         [$ms, $code, $job] = request('PATCH', $base . '/api/tasks/2', $token, ['status' => $status], $extra);
         if ($code !== 200) {
             fwrite(STDERR, "PATCH вернул код $code\n");
@@ -89,11 +89,37 @@ printf("| sync (без очереди) | %.0f | пользователь ждё�
 printf("| async (с очередью) | %.0f | задача положена в очередь, ответ сразу; уведомление создаст воркер |\n", $async);
 printf("\nОтвет с очередью быстрее в %.0f раз(а).\n", $sync / max(0.1, $async));
 
-// TODO 5.1  Замер для второй операции. Добавьте сюда замер заказа отчёта (или своей операции): сколько миллисекунд сервер отвечает
-//           на POST /api/reports и через сколько миллисекунд отчёт становится готовым (нужен запущенный воркер).
-//             1) войдите под Анной: $manager = login($base, 'anna@example.com');
-//             2) запомните время: $start = hrtime(true); отправьте POST /api/reports (curl или file_get_contents, как в функции request());
-//                время ответа: (hrtime(true) - $start) / 1e6 миллисекунд; из ответа возьмите $report['id'];
-//             3) в цикле с паузой usleep(200_000) спрашивайте GET /api/reports/<id>, пока status не станет done (или failed),
-//                и напечатайте время от заказа до готовности.
-//           ✔ Проверка: ответ на POST — десятки миллисекунд, готовность — около REPORT_SECONDS секунд (по умолчанию 2).
+// Заказ отчёта: ответ приходит сразу, а сам отчёт готов позже. Для этого замера нужен запущенный воркер (php bin/worker.php).
+echo "\nЗаказ отчёта (запустите воркер: php bin/worker.php):\n";
+// Очередь одна, и отчёт встанет в её конец: сначала воркер должен разобрать уведомления, оставшиеся после замера выше
+$waited = hrtime(true);
+while (array_sum(array_intersect_key(App\Core\Queue::stats(), ['waiting' => 1, 'processing' => 1])) > 0 && (hrtime(true) - $waited) / 1e9 < 30) {
+    usleep(200_000);
+}
+printf("очередь разобрана за %.0f мс (воркер выполнял накопившиеся уведомления)\n", (hrtime(true) - $waited) / 1e6);
+$manager = login($base, 'anna@example.com');
+$start = hrtime(true);
+$ch = curl_init($base . '/api/reports');
+curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => '{}',
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $manager]]);
+$report = json_decode((string) curl_exec($ch), true);
+
+$answerMs = (hrtime(true) - $start) / 1e6;
+printf("ответ на POST /api/reports: %.0f мс, статус %s\n", $answerMs, $report['status'] ?? '?');
+
+$ready = null;
+while ((hrtime(true) - $start) / 1e9 < 30) {                          // ждём готовности не дольше 30 секунд
+    $state = json_decode((string) file_get_contents($base . '/api/reports/' . ($report['id'] ?? 0), false, stream_context_create(['http' => [
+        'header' => 'Authorization: Bearer ' . $manager, 'ignore_errors' => true,
+    ]])), true);
+    if (in_array($state['status'] ?? '', ['done', 'failed'], true)) {
+        $ready = (hrtime(true) - $start) / 1e6;
+        break;
+    }
+    usleep(200_000);
+}
+if ($ready === null) {
+    echo "отчёт не появился за 30 секунд: запущен ли воркер?\n";
+} else {
+    printf("отчёт готов (статус %s) через %.0f мс после заказа: всё это время пользователь мог работать дальше\n", $state['status'], $ready);
+}

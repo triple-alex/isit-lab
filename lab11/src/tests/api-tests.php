@@ -1,9 +1,9 @@
 <?php
 // tests/api-tests.php — автоматические тесты API (комплексная проверка серверной части: вход, права, кеш в Redis, очередь и воркер).
 //
-// Запуск (сервер должен быть запущен: php -S localhost:8000 -t public):
+// Запуск (сервер должен быть запущен: php -S 127.0.0.1:8011 -t public):
 //     php tests/api-tests.php
-//     php tests/api-tests.php http://localhost:8000     # другой адрес сервера
+//     php tests/api-tests.php http://127.0.0.1:8011     # другой адрес сервера
 //     php tests/api-tests.php --skip-reports            # пропустить раздел 12 (отчёт), если вы выбрали для второй операции не отчёт
 // Тесты сами запускают воркер (bin/worker.php --until-empty) и сами очищают очередь, поэтому отдельный воркер на время тестов
 // лучше остановить: иначе он заберёт задачи раньше теста.
@@ -18,7 +18,7 @@ declare(strict_types=1);
 
 $args = array_values(array_filter(array_slice($argv, 1), fn(string $a): bool => !str_starts_with($a, '--')));
 $skipReports = in_array('--skip-reports', $argv, true);
-$base = rtrim($args[0] ?? 'http://localhost:8000', '/');
+$base = rtrim($args[0] ?? 'http://127.0.0.1:8011', '/');
 $root = dirname(__DIR__);
 
 // Подключаем код приложения: тесту нужны база данных и Redis (чтобы «состарить» токены и заглянуть в кеш)
@@ -50,7 +50,7 @@ function call(string $method, string $path, ?array $body = null, ?string $token 
     ]]);
     $text = @file_get_contents($base . $path, false, $context);
     if ($text === false) {
-        fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S localhost:8000 -t public)?\n");
+        fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S 127.0.0.1:8011 -t public)?\n");
         exit(2);
     }
     $status = 0;
@@ -454,16 +454,19 @@ if ($skipReports) {
 
 // ---------------------------------------------------------------------
 section('13. Свои проверки очереди');
+check('После обработки нет активных задач', Queue::stats()['processing'] === 0);
 // ---------------------------------------------------------------------
-// TODO 5.2  Свои проверки. Добавьте не меньше двух своих проверок очереди, например:
-//             • правка названия БЕЗ смены статуса не ставит задачу в очередь (Queue::stats()['waiting'] остаётся прежним);
-//             • после смены статуса и запуска воркера в тексте уведомления есть название задачи;
-//             • для своей операции (вариант B или C): задача ставится, воркер выполняет её, результат виден в базе или в API.
-//           Используйте готовые инструменты: call(), check(), expectStatus(), runWorker() и Queue::stats().
-//           Подсказка:
-//              Queue::flush();
-//              call('PATCH', '/api/tasks/3', ['title' => 'Новое название без смены статуса'], $developer);
-//              check('правка без смены статуса не ставит задачу в очередь', Queue::stats()['waiting'] === 0);
+Queue::flush();
+call('PATCH', '/api/tasks/3', ['title' => 'Новое название без смены статуса'], $developer);
+check('правка без смены статуса не ставит задачу в очередь', Queue::stats()['waiting'] === 0, 'в очереди ' . Queue::stats()['waiting']);
+
+$before = Queue::stats();
+call('PATCH', '/api/tasks/3', ['status' => 'done'], $developer);
+check('смена статуса ставит ровно одну задачу', Queue::stats()['waiting'] === $before['waiting'] + 1);
+runWorker();
+$notes = rows(call('GET', '/api/notifications', null, $manager));
+check('в тексте уведомления есть название задачи', str_contains($notes[0]['message'] ?? '', 'Новое название без смены статуса'));
+Queue::flush();
 
 // ---------------------------------------------------------------------
 echo "\nИтого: $passed прошло, $failed не прошло\n";
