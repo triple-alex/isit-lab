@@ -38,28 +38,29 @@ final class ReportApiController
     {
         $user = require_auth();
 
-        // TODO 4.2  Заказ отчёта. Обработчик запроса не строит отчёт, а только оформляет заявку и отдаёт её воркеру:
-        //             1) $report = $this->requests->create($user['id']);  — строка в таблице report_requests со статусом queued;
-        //             2) $jobId = Jobs::dispatch('report', ['report_id' => $report['id']]);  — задача в очередь;
-        //             3) если $jobId === null, очередь недоступна: пометьте заявку $this->requests->markFailed($report['id'], 'Очередь недоступна')
-        //                и ответьте json_error('Очередь недоступна, отчёт не поставлен в обработку', 503);
-        //             4) header('Location: /api/reports/' . $report['id']);  и верните заявку с кодом 202: json_response($report, 202).
-        //           Код 202 Accepted означает «запрос принят, но ещё не выполнен» (не 200 и не 201: файла пока нет).
-        //           ✔ Проверка: POST /api/reports под Анной → 202, в теле status = queued, заголовок Location; php bin/queue-stats.php — «ожидают: 1».
-        json_error('Не реализовано (TODO 4.2)', 501);
+        $report = $this->requests->create($user['id']);                  // заявка со статусом queued
+        $jobId = Jobs::dispatch('report', ['report_id' => $report['id']]);
+        if ($jobId === null) {                                           // очередь недоступна: заявка не будет выполнена, честно говорим об этом
+            $this->requests->markFailed($report['id'], 'Очередь недоступна');
+            json_error('Очередь недоступна, отчёт не поставлен в обработку', 503);
+        }
+        header('Location: /api/reports/' . $report['id']);               // где смотреть состояние заявки
+        $report['status'] = $this->requests->find($report['id'])['status'];   // в режиме sync отчёт к этому моменту уже готов
+        json_response($report, 202);
     }
 
     // GET /api/reports/5 — состояние заявки. Видеть её может автор или руководитель.
     public function show(string $id): void
     {
         $user = require_auth();
-        // TODO 4.3  Состояние заявки. Клиент после POST периодически спрашивает, готов ли отчёт. Метод должен:
-        //             1) найти заявку: $report = $this->requests->find((int) $id); не найдена — json_error('Заявка на отчёт не найдена', 404);
-        //             2) проверить права: заявку может смотреть её автор ($report['user_id'] === $user['id']) или руководитель
-        //                ($user['role'] === 'manager'); иначе json_error('Недостаточно прав для этого действия', 403);
-        //             3) вернуть заявку: json_response($report).
-        //           ✔ Проверка: до запуска воркера status = queued, после — done; чужую заявку (Игорь смотрит заявку Марии) сервер не отдаёт (403).
-        json_error('Не реализовано (TODO 4.3)', 501);
+        $report = $this->requests->find((int) $id);
+        if ($report === null) {
+            json_error('Заявка на отчёт не найдена', 404);
+        }
+        if ($report['user_id'] !== $user['id'] && $user['role'] !== 'manager') {
+            json_error('Недостаточно прав для этого действия', 403);     // чужие отчёты смотреть нельзя
+        }
+        json_response($report);
     }
 
     // GET /api/reports/5/download — скачать готовый CSV-файл (ГОТОВО)
