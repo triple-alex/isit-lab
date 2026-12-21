@@ -43,7 +43,7 @@ function request(string $method, string $url, ?string $token, ?array $body = nul
     }
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $head = substr($response, 0, curl_getinfo($ch, CURLINFO_HEADER_SIZE));
-    
+
     preg_match('/^x-job-id:\s*(\S+)/mi', $head, $m);
     return [$ms, $status, $m[1] ?? '-'];
 }
