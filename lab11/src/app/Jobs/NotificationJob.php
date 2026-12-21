@@ -20,27 +20,26 @@ final class NotificationJob
     {
         Jobs::pause(config('queue')['notify_seconds']);          // «отправка письма» занимает время (ГОТОВО)
 
-        // TODO 2.1  Обработка задачи. Метод выполняет воркер, а не обработчик запроса. Он должен записать уведомления в таблицу notifications
-        //           для каждого руководителя (role = 'manager'), кроме того, кто изменил статус ($payload['actor_id']):
-        //             1) соберите текст: $message = $payload['actor_name'] . ' изменил(а) статус задачи «' . $payload['title'] . '»: '
-        //                . $payload['old_status'] . ' → ' . $payload['new_status'];  (можно красивее: заменить new/in_progress/done на русские названия);
-        //             2) выберите руководителей: SELECT id FROM users WHERE role = 'manager' AND id <> :actor;
-        //             3) для каждого выполните INSERT INTO notifications (job_id, user_id, task_id, message) VALUES (:job_id, :user_id, :task_id, :message)
-        //                с ON CONFLICT (job_id, user_id) DO NOTHING в конце: пара (job_id, user_id) уникальна, поэтому при ПОВТОРНОМ выполнении
-        //                одной и той же задачи (воркер упал после записи) второго такого же уведомления не появится. Это называется идемпотентность.
-        //           Подсказка:
-        //              $pdo = Database::connection();                                  // подключение к PostgreSQL (как в репозиториях)
-        //              $managers = $pdo->prepare("SELECT id FROM users WHERE role = 'manager' AND id <> :actor");
-        //              $managers->execute(['actor' => $payload['actor_id']]);
-        //              $insert = $pdo->prepare(
-        //                  'INSERT INTO notifications (job_id, user_id, task_id, message)
-        //                   VALUES (:job_id, :user_id, :task_id, :message)
-        //                   ON CONFLICT (job_id, user_id) DO NOTHING'
-        //              );
-        //              foreach ($managers->fetchAll(PDO::FETCH_COLUMN) as $userId) {
-        //                  $insert->execute(['job_id' => $jobId, 'user_id' => $userId, 'task_id' => $payload['task_id'], 'message' => $message]);
-        //              }
-        //           ✔ Проверка: измените статус задачи под Игорем (PATCH /api/tasks/2), запустите php bin/worker.php --until-empty,
-        //             затем GET /api/notifications под Анной: в списке появилось уведомление.
+        $names = ['new' => 'Новая', 'in_progress' => 'В работе', 'done' => 'Готово'];
+        $message = sprintf(
+            '%s изменил(а) статус задачи «%s»: %s → %s',
+            $payload['actor_name'], $payload['title'],
+            $names[$payload['old_status']] ?? $payload['old_status'], $names[$payload['new_status']] ?? $payload['new_status']
+        );
+
+        $pdo = Database::connection();
+        $managers = $pdo->prepare("SELECT id FROM users WHERE role = 'manager' AND id <> :actor");   // уведомляем руководителей, кроме автора изменения
+        $managers->execute(['actor' => $payload['actor_id']]);
+
+        // ON CONFLICT DO NOTHING: если задачу выполнят повторно (воркер упал после записи), второго такого же уведомления не будет.
+        // Подзапрос (SELECT id FROM tasks ...) подставит NULL, если задачу успели удалить, и запись не упадёт.
+        $insert = $pdo->prepare(
+            'INSERT INTO notifications (job_id, user_id, task_id, message)
+             VALUES (:job_id, :user_id, (SELECT id FROM tasks WHERE id = :task_id), :message)
+             ON CONFLICT (job_id, user_id) DO NOTHING'
+        );
+        foreach ($managers->fetchAll(PDO::FETCH_COLUMN) as $userId) {
+            $insert->execute(['job_id' => $jobId, 'user_id' => $userId, 'task_id' => $payload['task_id'], 'message' => $message]);
+        }
     }
 }

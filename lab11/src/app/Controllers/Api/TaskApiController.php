@@ -81,30 +81,20 @@ final class TaskApiController
 
         $updated = $this->tasks->update($task['id'], $this->clean($data));
 
-        // TODO 2.2  Постановка в очередь. Когда у задачи изменился статус, нужно уведомить руководителей, но не заставлять пользователя
-        //           ждать отправки. Вместо отправки поставьте в очередь задачу «notification» и сразу отвечайте:
-        //             1) сравните $updated['status'] и $task['status'] (старая запись у вас уже есть в $task): если не совпали, статус изменился;
-        //             2) $actor = current_user();  — кто изменил (участник, отправивший запрос);
-        //             3) $jobId = Jobs::dispatch('notification', [...данные...]): метод кладёт задачу в очередь и возвращает её номер.
-        //                В данные (payload) кладите только нужное: task_id, title, old_status, new_status, actor_id, actor_name;
-        //             4) если $jobId не null, добавьте заголовок ответа header('X-Job-Id: ' . $jobId);
-        //           Подсказка:
-        //              if ($updated['status'] !== $task['status']) {
-        //                  $actor = current_user();
-        //                  $jobId = Jobs::dispatch('notification', [
-        //                      'task_id'    => $updated['id'],
-        //                      'title'      => $updated['title'],
-        //                      'old_status' => $task['status'],
-        //                      'new_status' => $updated['status'],
-        //                      'actor_id'   => $actor['id'],
-        //                      'actor_name' => $actor['name'],
-        //                  ]);
-        //                  if ($jobId !== null) {
-        //                      header('X-Job-Id: ' . $jobId);
-        //                  }
-        //              }
-        //           ✔ Проверка: PATCH /api/tasks/2 {"status": "done"} отвечает сразу, в ответе есть заголовок X-Job-Id;
-        //             php bin/queue-stats.php — «ожидают: 1». Без воркера уведомления не появятся: это нормально, их создаст воркер (шаг 3).
+        if ($updated['status'] !== $task['status']) {          // уведомляем только о смене статуса, а не о любой правке
+            $actor = current_user();
+            $jobId = Jobs::dispatch('notification', [          // в очередь кладём только нужное: номера и тексты, а не целые записи
+                'task_id'    => $updated['id'],
+                'title'      => $updated['title'],
+                'old_status' => $task['status'],
+                'new_status' => $updated['status'],
+                'actor_id'   => $actor['id'],
+                'actor_name' => $actor['name'],
+            ]);
+            if ($jobId !== null) {
+                header('X-Job-Id: ' . $jobId);                 // номер задачи в очереди: удобно искать в журнале воркера
+            }
+        }
 
         json_response($updated);
     }
