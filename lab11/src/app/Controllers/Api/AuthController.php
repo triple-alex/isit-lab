@@ -22,7 +22,6 @@ final class AuthController
     public function login(): void
     {
         $data = json_input();
-
         $errors = [];
         if (!is_string($data['email'] ?? null) || trim($data['email']) === '') {
             $errors['email'] = 'Введите email';
@@ -33,13 +32,11 @@ final class AuthController
         if ($errors) {
             json_error('Ошибка проверки данных', 422, $errors);
         }
-
         // Одно и то же сообщение для «нет такого email» и «неверный пароль»: так нельзя узнать, какие адреса зарегистрированы
         $user = $this->users->findByEmail(trim($data['email']));
         if ($user === null || !password_verify($data['password'], $user['password_hash'])) {
             json_error('Неверный email или пароль', 401);
         }
-
         $session = Auth::issueToken($user['id']);
         json_response([
             'token'      => $session['token'],

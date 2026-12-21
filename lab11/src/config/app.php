@@ -2,44 +2,39 @@
 // config/app.php — настройки приложения. Файл возвращает массив.
 
 return [
-    'name'         => 'Задачи команды',   // название системы
+    'name'         => 'Учёт выдач книг',   // название системы
     'debug'        => true,               // true — в ответе 500 показывается текст ошибки (только при разработке!)
     'token_ttl'    => 7200,               // срок жизни токена входа, секунд (2 часа)
     'cors_origins' => [],                 // адреса клиентов с ДРУГОГО origin, которым разрешён доступ к API
                                           // (пример: ['http://localhost:5500']); для клиента с того же адреса не нужно
 
-    // Подключение к PostgreSQL. Значения можно переопределить переменными окружения, например:
-    //   DB_PORT=5433 php -S localhost:8000 -t public
+    // Подключение к PostgreSQL. Порт, адрес и данные пользователя можно переопределить переменными окружения, например:
+    //   DB_PORT=5433 php -S 127.0.0.1:8011 -t public
     // (в рабочей системе пароль хранится не в коде, а в переменных окружения или в файле .env вне репозитория)
     'db' => [
         'host'     => getenv('DB_HOST') ?: '127.0.0.1',
         'port'     => (int) (getenv('DB_PORT') ?: 55439),
-        'name'     => getenv('DB_NAME') ?: 'tasks11',
+        'name'     => 'library11',
         'user'     => getenv('DB_USER') ?: 'lab9',
         'password' => getenv('DB_PASSWORD') ?: 'secret',
     ],
-
-    // Кеш в Redis. CACHE_ENABLED=0 выключает кеш целиком (приложение работает как в лабораторной работе №9).
     'cache' => [
         'enabled' => getenv('CACHE_ENABLED') !== '0',
         'host'    => getenv('REDIS_HOST') ?: '127.0.0.1',
         'port'    => (int) (getenv('REDIS_PORT') ?: 6380),
-        'prefix'  => 'tasks11:',          // все ключи приложения начинаются с этого префикса
+        'prefix'  => 'library11:cache:',          // все ключи приложения начинаются с этого префикса
         'timeout' => 0.5,                 // секунд на подключение: недоступный Redis не должен «вешать» приложение
     ],
-
-    // Очередь фоновых задач в Redis (лабораторная работа №11). Redis тот же, что и для кеша, но очередь не зависит от кеша:
-    // CACHE_ENABLED=0 очередь не выключает. Значения можно переопределить переменными окружения.
     'queue' => [
         'mode'           => getenv('QUEUE_MODE') ?: 'async',            // async — через очередь; sync — выполнить сразу в запросе (для сравнения)
         'host'           => getenv('REDIS_HOST') ?: '127.0.0.1',
         'port'           => (int) (getenv('REDIS_PORT') ?: 6380),
-        'prefix'         => 'tasks11:',                                 // ключи очереди: tasks11:queue:default и т. д.
+        'prefix'         => 'library11:',                                 // ключи очереди: library11:queue:default и т. д.
         'timeout'        => 0.5,                                        // секунд на подключение
         'read_timeout'   => 10,                                         // секунд ожидания ответа Redis (должно быть больше времени ожидания задачи в reserve)
         'max_attempts'   => (int) (getenv('QUEUE_MAX_ATTEMPTS') ?: 3),  // сколько раз пробовать выполнить задачу, прежде чем отказаться
-        'backoff'        => (int) (getenv('QUEUE_BACKOFF') ?: 2),       // пауза перед повтором: 2 с, 4 с, 8 с... (0 — повторять сразу)
-        'notify_seconds' => (int) (getenv('NOTIFY_SECONDS') ?: 2),      // «отправка письма» занимает столько секунд (имитация медленной операции)
-        'report_seconds' => (int) (getenv('REPORT_SECONDS') ?: 2),      // «построение отчёта» занимает столько секунд
+        'backoff'        => (int) ((getenv('QUEUE_BACKOFF') === false ? 2 : getenv('QUEUE_BACKOFF'))),       // пауза перед повтором: 2 с, 4 с, 8 с... (0 — повторять сразу)
+        'notify_seconds' => (int) ((getenv('NOTIFY_SECONDS') === false ? 2 : getenv('NOTIFY_SECONDS'))),      // «отправка письма» занимает столько секунд (имитация медленной операции)
+        'report_seconds' => (int) ((getenv('REPORT_SECONDS') === false ? 2 : getenv('REPORT_SECONDS'))),      // «построение отчёта» занимает столько секунд
     ],
 ];

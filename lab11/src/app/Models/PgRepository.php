@@ -36,7 +36,7 @@ abstract class PgRepository
     {
         $stmt = $this->pdo()->prepare("SELECT {$this->columns} FROM {$this->table} WHERE id = :id");
         $stmt->execute(['id' => $id]);
-        return $stmt->fetch() ?: null;                     // fetch() вернёт false, если строки нет
+        return $stmt->fetch() ?: null;
     }
 
     // Добавляет запись. Возвращает созданную запись (RETURNING отдаёт строку с присвоенным номером).
@@ -67,6 +67,6 @@ abstract class PgRepository
     {
         $stmt = $this->pdo()->prepare("DELETE FROM {$this->table} WHERE id = :id");
         $stmt->execute(['id' => $id]);
-        return $stmt->rowCount() > 0;                      // сколько строк удалено: 0 — такой записи не было
+        return $stmt->rowCount() > 0;
     }
 }
