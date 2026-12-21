@@ -70,7 +70,7 @@
 ```powershell
 $api = 'http://127.0.0.1:8011/api'
 $login = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType application/json -Body '{"email":"vika@example.com","password":"123456"}'
-$headers = `{Authorization = "Bearer $($login.token)"}
+$headers = @{Authorization = "Bearer $($login.token)"}
 Invoke-RestMethod "$api/notifications" -Headers $headers
 $report = Invoke-RestMethod "$api/reports" -Method Post -Headers $headers -ContentType application/json -Body '{}'
 $url = "$api/reports/$($report.id)"
