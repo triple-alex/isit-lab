@@ -34,19 +34,15 @@ function out(string $line): void
 
 $running = true;                                           // цикл работает, пока здесь true
 
-// TODO 3.4  Корректная остановка. Если остановить воркер «грубо» посреди задачи, она останется в списке «в работе» и выполнится заново.
-//           Лучше перехватить сигнал остановки: поставить флаг $running = false, и цикл закончится сам после текущей задачи:
-//              if (function_exists('pcntl_async_signals')) {              // pcntl есть в Linux и macOS; в Windows его нет: там этот шаг пропустите
-//                  pcntl_async_signals(true);                             // сигналы обрабатываются сразу
-//                  $stop = function () use (&$running): void {
-//                      $running = false;
-//                      out('получен сигнал остановки: заканчиваю текущую задачу и выхожу');
-//                  };
-//                  pcntl_signal(SIGTERM, $stop);                          // kill <номер процесса>
-//                  pcntl_signal(SIGINT, $stop);                           // Ctrl+C
-//              }
-//           ✔ Проверка: php bin/queue-demo.php --slow, запустите воркер, нажмите Ctrl+C во время задачи: воркер дождётся её конца
-//             и выйдет (php bin/queue-stats.php — «в работе: 0»). Без этого шага задача останется «в работе».
+if (function_exists('pcntl_async_signals')) {              // расширение pcntl есть в Linux и macOS; в Windows его нет (там воркер останавливают Ctrl+C «грубо»)
+    pcntl_async_signals(true);                             // сигналы обрабатываются сразу, а не «когда-нибудь»
+    $stop = function () use (&$running): void {
+        $running = false;                                  // текущую задачу воркер доделает, а новую уже не возьмёт
+        out('получен сигнал остановки: заканчиваю текущую задачу и выхожу');
+    };
+    pcntl_signal(SIGTERM, $stop);                          // «вежливая» остановка: kill <номер процесса>, systemd, Docker
+    pcntl_signal(SIGINT, $stop);                           // Ctrl+C в терминале
+}
 
 out('воркер запущен (очередь ' . $queue . '). Остановить: Ctrl+C');
 
@@ -70,30 +66,18 @@ while ($running) {
     $started = microtime(true);
     out(sprintf('#%s %s: начал (попытка %d)', $job['id'], $job['type'], $job['attempts'] + 1));
 
-    // TODO 3.1  Главный шаг цикла. У вас в руках задача $job (массив) и $raw (её исходная строка). Нужно выполнить её и подтвердить:
-    //             1) Jobs::run($job);  — запускает обработчик по типу задачи (NotificationJob, ReportJob...);
-    //             2) Queue::ack($raw, $queue);  — задача выполнена, убрать её из «в работе»;
-    //             3) $done++ и строка в журнал: out(sprintf('#%s %s: готово за %.2f с', $job['id'], $job['type'], microtime(true) - $started));
-    //           Весь шаг пишется в блоке try, а блок catch нужен для TODO 3.2 (ниже).
-    //           Подсказка:
-    //              try {
-    //                  Jobs::run($job);
-    //                  Queue::ack($raw, $queue);
-    //                  $done++;
-    //                  out(sprintf('#%s %s: готово за %.2f с', $job['id'], $job['type'], microtime(true) - $started));
-    //              } catch (Throwable $e) {
-    //                  ... TODO 3.2 ...
-    //              }
-    //           ✔ Проверка: поставьте задачу (php bin/queue-demo.php) и запустите воркер: «готово за 1.00 с»; php bin/queue-stats.php — везде 0.
-    out('получена задача #' . $job['id'] . ', но её обработка не написана (TODO 3.1): она останется «в работе»');
-    sleep(1);
     try {
+        Jobs::run($job);                                   // выполнить: Jobs находит класс по типу задачи и вызывает его handle()
+        Queue::ack($raw, $queue);                          // успех: убрать из «в работе»
+        $done++;
+        out(sprintf('#%s %s: готово за %.2f с', $job['id'], $job['type'], microtime(true) - $started));
     } catch (Throwable $e) {
-        // TODO 3.2  (продолжение)  Ошибка в одной задаче не должна останавливать воркер. Поймайте её и передайте очереди:
-        //              $result = Queue::fail($job, $raw, $e->getMessage(), $queue);   // 'retry' или 'dead'
-        //           и напишите в журнал, что произошло:
-        //              out(sprintf('#%s %s: ОШИБКА «%s» → %s', $job['id'], $job['type'], $e->getMessage(), $result === 'retry' ? 'повтор позже' : 'в «мёртвую» очередь'));
-        //           (метод Queue::fail вы пишете в TODO 3.2 в app/Core/Queue.php)
+        $result = Queue::fail($job, $raw, $e->getMessage(), $queue);   // решает: повторить позже или отказаться
+        if ($result === 'retry') {
+            out(sprintf('#%s %s: ОШИБКА «%s» → повтор позже (попытка %d из %d)', $job['id'], $job['type'], $e->getMessage(), $job['attempts'] + 1, config('queue')['max_attempts']));
+        } else {
+            out(sprintf('#%s %s: ОШИБКА «%s» → попытки кончились, задача отправлена в «мёртвую» очередь', $job['id'], $job['type'], $e->getMessage()));
+        }
     }
 
     if ($once) {
