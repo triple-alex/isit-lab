@@ -9,13 +9,13 @@ return [
                                           // (пример: ['http://localhost:5500']); для клиента с того же адреса не нужно
 
     // Подключение к PostgreSQL. Значения можно переопределить переменными окружения, например:
-    //   DB_PORT=5433 php -S localhost:8000 -t public
+    //   DB_PORT=5433 php -S 127.0.0.1:8013 -t public
     // (в рабочей системе пароль хранится не в коде, а в переменных окружения или в файле .env вне репозитория)
     'db' => [
         'host'     => getenv('DB_HOST') ?: '127.0.0.1',
-        'port'     => (int) (getenv('DB_PORT') ?: 5432),
-        'name'     => getenv('DB_NAME') ?: 'taskapp',
-        'user'     => getenv('DB_USER') ?: 'postgres',
+        'port'     => (int) (getenv('DB_PORT') ?: 55439),
+        'name'     => getenv('DB_NAME') ?: 'tasks13',
+        'user'     => getenv('DB_USER') ?: 'lab9',
         'password' => getenv('DB_PASSWORD') ?: 'secret',
     ],
 
@@ -23,8 +23,8 @@ return [
     'cache' => [
         'enabled' => getenv('CACHE_ENABLED') !== '0',
         'host'    => getenv('REDIS_HOST') ?: '127.0.0.1',
-        'port'    => (int) (getenv('REDIS_PORT') ?: 6379),
-        'prefix'  => 'taskapp:',          // все ключи приложения начинаются с этого префикса
+        'port'    => (int) (getenv('REDIS_PORT') ?: 6380),
+        'prefix'  => 'tasks13:',          // все ключи приложения начинаются с этого префикса
         'timeout' => 0.5,                 // секунд на подключение: недоступный Redis не должен «вешать» приложение
     ],
 
@@ -33,8 +33,8 @@ return [
     'queue' => [
         'mode'           => getenv('QUEUE_MODE') ?: 'async',            // async — через очередь; sync — выполнить сразу в запросе (для сравнения)
         'host'           => getenv('REDIS_HOST') ?: '127.0.0.1',
-        'port'           => (int) (getenv('REDIS_PORT') ?: 6379),
-        'prefix'         => 'taskapp:',                                 // ключи очереди: taskapp:queue:default и т. д.
+        'port'           => (int) (getenv('REDIS_PORT') ?: 6380),
+        'prefix'         => 'tasks13:',                                 // ключи очереди: tasks13:queue:default и т. д.
         'timeout'        => 0.5,                                        // секунд на подключение
         'read_timeout'   => 10,                                         // секунд ожидания ответа Redis (должно быть больше времени ожидания задачи в reserve)
         'max_attempts'   => (int) (getenv('QUEUE_MAX_ATTEMPTS') ?: 3),  // сколько раз пробовать выполнить задачу, прежде чем отказаться
@@ -47,8 +47,8 @@ return [
     // поиск продолжит работать через PostgreSQL (упрощённо). Адрес и порт можно переопределить переменными окружения.
     'search' => [
         'enabled'         => getenv('SEARCH_ENABLED') !== '0',
-        'url'             => rtrim(getenv('OPENSEARCH_URL') ?: 'http://127.0.0.1:' . (getenv('OPENSEARCH_PORT') ?: '9200'), '/'),
-        'index'           => 'tasks',     // имя ПСЕВДОНИМА (alias): приложение всегда обращается к нему, а сами индексы называются tasks_v<время>
+        'url'             => rtrim(getenv('OPENSEARCH_URL') ?: 'http://127.0.0.1:' . (getenv('OPENSEARCH_PORT') ?: '9213'), '/'),
+        'index'           => 'tasks13',     // имя ПСЕВДОНИМА (alias): приложение всегда обращается к нему, а сами индексы называются tasks_v<время>
         'connect_timeout' => 1,           // секунд на подключение: недоступный OpenSearch не должен «вешать» запрос
         'timeout'         => 10,          // секунд на выполнение запроса
     ],

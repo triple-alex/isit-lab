@@ -1,9 +1,9 @@
 <?php
 // tests/api-tests.php — автоматические тесты API (комплексная проверка серверной части: вход, права, кеш в Redis, очередь и воркер, журнал событий, поиск).
 //
-// Запуск (сервер должен быть запущен: php -S localhost:8000 -t public):
+// Запуск (сервер должен быть запущен: php -S 127.0.0.1:8013 -t public):
 //     php tests/api-tests.php
-//     php tests/api-tests.php http://localhost:8000     # другой адрес сервера
+//     php tests/api-tests.php http://127.0.0.1:8013     # другой адрес сервера
 //     php tests/api-tests.php --skip-reports            # пропустить раздел 12 (отчёт), если вы выбрали для второй операции не отчёт
 // Разделы 18–21 проверяют полнотекстовый поиск и требуют запущенного OpenSearch (docker compose up -d).
 // Тесты сами запускают воркер (bin/worker.php --until-empty) и сами очищают очередь, поэтому отдельный воркер на время тестов
@@ -19,7 +19,7 @@ declare(strict_types=1);
 
 $args = array_values(array_filter(array_slice($argv, 1), fn(string $a): bool => !str_starts_with($a, '--')));
 $skipReports = in_array('--skip-reports', $argv, true);
-$base = rtrim($args[0] ?? 'http://localhost:8000', '/');
+$base = rtrim($args[0] ?? 'http://127.0.0.1:8013', '/');
 $root = dirname(__DIR__);
 
 // Подключаем код приложения: тесту нужны база данных и Redis (чтобы «состарить» токены и заглянуть в кеш)
@@ -55,7 +55,7 @@ function call(string $method, string $path, ?array $body = null, ?string $token 
         $text = @file_get_contents($base . $path, false, $context);
     }
     if ($text === false) {
-        fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S localhost:8000 -t public)?\n");
+        fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S 127.0.0.1:8013 -t public)?\n");
         exit(2);
     }
     $status = 0;
