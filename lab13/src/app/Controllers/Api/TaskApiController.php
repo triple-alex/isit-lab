@@ -67,13 +67,7 @@ final class TaskApiController
             'entity_id'   => $task['id'],
             'details'     => ['project_id' => $task['project_id'], 'title' => $task['title']],
         ]);
-        // TODO 3.4  Поиск должен знать о каждом изменении задач. После создания задачи поставьте в очередь задачу «search_index»:
-        //              Jobs::dispatch('search_index', ['task_id' => $task['id']]);
-        //           (так же, как уведомление в лабораторной работе №11: пользователь не ждёт, копию в OpenSearch обновит воркер).
-        //           Такая же строка нужна в трёх местах: здесь (создание), в update() (изменение), в destroy() (удаление), а также в
-        //           ProjectApiController::update() для переименования проекта, но там вместо task_id передаётся project_id.
-        //           ✔ Проверка: создайте задачу «Тест поиска» (POST /api/tasks): php bin/queue-stats.php — «ожидают: 1»; после воркера
-        //             GET /api/search?q=тест находит её.
+        Jobs::dispatch('search_index', ['task_id' => $task['id']]);     // поисковая копия обновится в фоне, ответ пользователю не ждёт OpenSearch
         header('Location: /api/tasks/' . $task['id']);
         json_response($task, 201);
     }
@@ -120,8 +114,9 @@ final class TaskApiController
             'entity_id'   => $updated['id'],
             'details'     => ['changed' => $changed, 'status' => [$task['status'], $updated['status']]],
         ]);
-        // TODO 3.4  (продолжение)  изменение задачи: если изменилось хотя бы одно поле ($changed не пуст), поставьте в очередь
-        //           Jobs::dispatch('search_index', ['task_id' => $updated['id']]);
+        if ($changed) {                                                 // что-то действительно изменилось: обновляем поисковую копию
+            Jobs::dispatch('search_index', ['task_id' => $updated['id']]);
+        }
 
         json_response($updated);
     }
@@ -139,8 +134,7 @@ final class TaskApiController
             'entity_id'   => (int) $id,
             'details'     => ['title' => $task['title'] ?? null],
         ]);
-        // TODO 3.4  (продолжение)  удаление задачи: Jobs::dispatch('search_index', ['task_id' => (int) $id]);
-        //           Воркер сам увидит, что задачи в базе уже нет, и удалит её копию из индекса.
+        Jobs::dispatch('search_index', ['task_id' => (int) $id]);       // воркер увидит, что задачи в базе уже нет, и удалит её из поиска
         no_content();
     }
 

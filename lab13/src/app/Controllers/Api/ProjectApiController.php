@@ -81,9 +81,9 @@ final class ProjectApiController
 
         $updated = $this->projects->update($project['id'], $this->clean($data));
         Events::log('project_updated', 'Изменён проект №' . $updated['id'], ['entity_type' => 'project', 'entity_id' => $updated['id'], 'details' => ['title' => $updated['title']]]);
-        // TODO 3.4  (продолжение)  переименование проекта: название проекта хранится внутри документа каждой его задачи (поле project_title),
-        //           поэтому, если название изменилось ($project['title'] !== $updated['title']), поставьте в очередь
-        //           Jobs::dispatch('search_index', ['project_id' => $updated['id']]);  (здесь передаётся project_id, а не task_id).
+        if ($project['title'] !== $updated['title']) {                  // название проекта хранится в документе каждой его задачи
+            Jobs::dispatch('search_index', ['project_id' => $updated['id']]);
+        }
         json_response($updated);
     }
 

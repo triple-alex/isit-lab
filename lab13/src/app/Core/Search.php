@@ -255,38 +255,21 @@ final class Search
     // Повторный вызов с теми же данными ничего не портит: такая операция называется идемпотентной.
     public static function indexDocument(array $doc): void
     {
-        // TODO 3.1  Добавление документа. Документ задачи кладётся в индекс запросом PUT /tasks/_doc/<номер>: если документ с таким
-        //           номером уже есть, он заменяется (поэтому повтор безопасен).
-        //             1) $r = self::request('PUT', '/' . self::alias() . '/_doc/' . $doc['id'], $doc, [...параметры...]);
-        //                параметры: 'refresh' => 'wait_for' (подождать, пока документ станет виден поиску: иначе он появится в поиске
-        //                примерно через секунду) и 'require_alias' => 'true' (если индекса ещё нет, это ошибка, а не молчаливое
-        //                создание индекса со случайной структурой);
-        //             2) код ответа 200 (заменён) или 201 (создан) — успех; иначе бросьте исключение:
-        //                throw new \RuntimeException('Не удалось проиндексировать задачу №' . $doc['id'] . ': ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
-        //           Подсказка:
-        //              $r = self::request('PUT', '/' . self::alias() . '/_doc/' . $doc['id'], $doc, ['refresh' => 'wait_for', 'require_alias' => 'true']);
-        //              if (!in_array($r['status'], [200, 201], true)) {
-        //                  throw new \RuntimeException(...);
-        //              }
-        //           ✔ Проверка: создайте задачу (POST /api/tasks), запустите php bin/worker.php --until-empty (после заданий 3.3 и 3.4):
-        //             curl "http://localhost:9200/tasks/_doc/<номер>?pretty" показывает документ.
-        throw new \RuntimeException('Добавление документа не написано (TODO 3.1)', 501);
+        // PUT /tasks/_doc/5: документ с номером 5. require_alias — «работай только через псевдоним»: если индекса ещё нет, это ошибка,
+        // а не молчаливое создание индекса со случайной структурой. refresh=wait_for — дождаться, пока документ станет виден поиску.
+        $r = self::request('PUT', '/' . self::alias() . '/_doc/' . $doc['id'], $doc, ['refresh' => 'wait_for', 'require_alias' => 'true']);
+        if (!in_array($r['status'], [200, 201], true)) {       // 201 — документ создан, 200 — заменён
+            throw new \RuntimeException('Не удалось проиндексировать задачу №' . $doc['id'] . ': ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        }
     }
 
     // Удаляет документ задачи из индекса. Если документа уже нет, это не ошибка (повтор безопасен).
     public static function deleteDocument(int $taskId): void
     {
-        // TODO 3.2  Удаление документа. Запрос DELETE /tasks/_doc/<номер> (параметр 'refresh' => 'wait_for', как в 3.1).
-        //           Ответ 200 — документ удалён, 404 — его и не было. Оба случая успешны (цель «в индексе этой задачи нет» достигнута):
-        //           так удаление, как и добавление, можно безопасно повторять. Любой другой код — исключение (502).
-        //           Подсказка:
-        //              $r = self::request('DELETE', '/' . self::alias() . '/_doc/' . $taskId, null, ['refresh' => 'wait_for']);
-        //              if (!in_array($r['status'], [200, 404], true)) {
-        //                  throw new \RuntimeException('Не удалось удалить задачу №' . $taskId . ' из поиска: код ' . $r['status'], 502);
-        //              }
-        //           ✔ Проверка: удалите задачу (DELETE /api/tasks/<номер> под Анной), выполните воркер: curl "http://localhost:9200/tasks/_doc/<номер>"
-        //             отвечает "found": false.
-        throw new \RuntimeException('Удаление документа не написано (TODO 3.2)', 501);
+        $r = self::request('DELETE', '/' . self::alias() . '/_doc/' . $taskId, null, ['refresh' => 'wait_for']);
+        if (!in_array($r['status'], [200, 404], true)) {       // 404 — документа не было: цель достигнута
+            throw new \RuntimeException('Не удалось удалить задачу №' . $taskId . ' из поиска: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        }
     }
 
     // ---------------------------------------------------------------------
