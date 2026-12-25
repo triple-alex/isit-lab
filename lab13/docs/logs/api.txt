@@ -1,0 +1,28 @@
+GET /api/search?q=Пушкин&status=returned&reader_id=1&limit=5&offset=0
+HTTP 200
+X-Search-Engine: opensearch
+X-Total-Count: 1
+X-Request-Id: 2f14fce041dcaf2a
+{
+    "query": "Пушкин",
+    "engine": "opensearch",
+    "total": 1,
+    "took_ms": 20,
+    "message": null,
+    "results": [
+        {
+            "id": 6,
+            "title": "Дубровский",
+            "genre": "Роман",
+            "status": "returned",
+            "book_id": 6,
+            "reader_id": 1,
+            "author": "Александр Пушкин",
+            "due_date": "2026-10-16",
+            "score": 1.889,
+            "highlight": {
+                "author": "Александр <mark>Пушкин</mark>"
+            }
+        }
+    ]
+}

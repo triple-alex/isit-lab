@@ -1,0 +1,18 @@
+{
+  "tokens" : [
+    {
+      "token" : "войн",
+      "start_offset" : 0,
+      "end_offset" : 5,
+      "type" : "<ALPHANUM>",
+      "position" : 0
+    },
+    {
+      "token" : "войн",
+      "start_offset" : 6,
+      "end_offset" : 12,
+      "type" : "<ALPHANUM>",
+      "position" : 1
+    }
+  ]
+}
