@@ -38,8 +38,8 @@ return [
         'timeout'        => 0.5,                                        // секунд на подключение
         'read_timeout'   => 10,                                         // секунд ожидания ответа Redis (должно быть больше времени ожидания задачи в reserve)
         'max_attempts'   => (int) (getenv('QUEUE_MAX_ATTEMPTS') ?: 3),  // сколько раз пробовать выполнить задачу, прежде чем отказаться
-        'backoff'        => (int) (getenv('QUEUE_BACKOFF') ?: 2),       // пауза перед повтором: 2 с, 4 с, 8 с... (0 — повторять сразу)
-        'notify_seconds' => (int) (getenv('NOTIFY_SECONDS') ?: 2),      // «отправка письма» занимает столько секунд (имитация медленной операции)
-        'report_seconds' => (int) (getenv('REPORT_SECONDS') ?: 2),      // «построение отчёта» занимает столько секунд
+        'backoff'        => (int) (getenv('QUEUE_BACKOFF') === false ? 2 : getenv('QUEUE_BACKOFF')),       // пауза перед повтором: 2 с, 4 с, 8 с... (0 — повторять сразу)
+        'notify_seconds' => (int) (getenv('NOTIFY_SECONDS') === false ? 2 : getenv('NOTIFY_SECONDS')),      // «отправка письма» занимает столько секунд (имитация медленной операции)
+        'report_seconds' => (int) (getenv('REPORT_SECONDS') === false ? 2 : getenv('REPORT_SECONDS')),      // «построение отчёта» занимает столько секунд
     ],
 ];

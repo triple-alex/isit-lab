@@ -22,32 +22,32 @@ final class EventRepository
         [$whereSql, $params] = $this->buildWhere($filters);       // условия отбора (TODO 3.2)
         $pdo = Database::connection();
 
-        // TODO 3.1  Список событий с сортировкой и страницами (пока без фильтров: условия $whereSql появятся в TODO 3.2).
-        //             1) общее число: SELECT COUNT(*) FROM events e $whereSql → $total = (int) $count->fetchColumn();
-        //             2) сами события: SELECT e.id, e.occurred_at, e.type, e.category, e.user_id, u.name AS user_name,
-        //                e.entity_type, e.entity_id, e.description, e.details, e.ip, e.request_id
-        //                FROM events e LEFT JOIN users u ON u.id = e.user_id $whereSql
-        //                ORDER BY e.occurred_at $direction, e.id $direction LIMIT :limit OFFSET :offset
-        //                $direction = $sort === 'time' ? 'ASC' : 'DESC'  (LEFT JOIN: у события может не быть участника);
-        //             3) значения подставляйте параметрами, а не склеивайте в строку: сначала bindValue для каждого из $params
-        //                (целые числа — PDO::PARAM_INT), затем bindValue('limit', $limit, PDO::PARAM_INT) и bindValue('offset', ...);
-        //             4) столбец details приходит строкой JSON: превратите в массив json_decode($row['details'], true);
-        //             5) верните ['rows' => $rows, 'total' => $total].
-        //           Подсказка:
-        //              $count = $pdo->prepare("SELECT COUNT(*) FROM events e $whereSql");
-        //              $count->execute($params);
-        //              $total = (int) $count->fetchColumn();
-        //              $direction = $sort === 'time' ? 'ASC' : 'DESC';
-        //              $stmt = $pdo->prepare("SELECT e.id, ... FROM events e LEFT JOIN users u ON u.id = e.user_id $whereSql ORDER BY e.occurred_at $direction, e.id $direction LIMIT :limit OFFSET :offset");
-        //              foreach ($params as $name => $value) {
-        //                  $stmt->bindValue($name, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
-        //              }
-        //              $stmt->bindValue('limit', $limit, PDO::PARAM_INT);
-        //              $stmt->bindValue('offset', $offset, PDO::PARAM_INT);
-        //              $stmt->execute();
-        //           ✔ Проверка: GET /api/events под Анной (руководитель) возвращает события, самые новые первыми; в заголовке X-Total-Count — общее число;
-        //             ?sort=time — старые первыми; ?limit=2&offset=2 — вторая страница из двух записей.
-        return ['rows' => [], 'total' => 0];                             // пока журнал через API пуст
+        $count = $pdo->prepare("SELECT COUNT(*) FROM events e $whereSql");
+        $count->execute($params);
+        $total = (int) $count->fetchColumn();
+
+        $direction = $sort === 'time' ? 'ASC' : 'DESC';             // из ответа API: только 'time' или '-time'
+        $stmt = $pdo->prepare(
+            "SELECT e.id, e.occurred_at, e.type, e.category, e.user_id, u.name AS user_name,
+                    e.entity_type, e.entity_id, e.description, e.details, e.ip, e.request_id
+             FROM events e
+             LEFT JOIN users u ON u.id = e.user_id
+             $whereSql
+             ORDER BY e.occurred_at $direction, e.id $direction
+             LIMIT :limit OFFSET :offset"
+        );
+        foreach ($params as $name => $value) {
+            $stmt->bindValue($name, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+        }
+        $stmt->bindValue('limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue('offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$row) {
+            $row['details'] = json_decode($row['details'], true);   // JSONB приходит строкой: превращаем в массив
+        }
+        return ['rows' => $rows, 'total' => $total];
     }
 
     // Собирает условия отбора. Возвращает [строка WHERE (или пустая), массив параметров].
@@ -56,24 +56,22 @@ final class EventRepository
         $where = [];
         $params = [];
 
-        // TODO 3.2  Фильтры. Для каждого непустого условия из $filters добавьте кусок SQL в $where и значение в $params
-        //           (значения всегда параметрами, а не склейкой строк: так нельзя внедрить свой SQL):
-        //             type     →  e.type = :type
-        //             user_id  →  e.user_id = :user_id       (значение приведите к числу: (int) $filters['user_id'])
-        //             from     →  e.occurred_at >= CAST(:from AS date)        (с начала этого дня)
-        //             to       →  e.occurred_at < CAST(:to AS date) + 1       (до конца этого дня включительно)
-        //           Подсказка:
-        //              if (($filters['type'] ?? '') !== '') {
-        //                  $where[] = 'e.type = :type';
-        //                  $params['type'] = $filters['type'];
-        //              }
-        //              if (($filters['user_id'] ?? null) !== null) {
-        //                  $where[] = 'e.user_id = :user_id';
-        //                  $params['user_id'] = (int) $filters['user_id'];
-        //              }
-        //              ... так же для from и to ...
-        //           ✔ Проверка: ?type=login — только входы; ?user_id=2 — только события Игоря; ?from=2026-11-01&to=2026-11-07 — за неделю;
-        //             условия можно сочетать: ?type=task_updated&user_id=2; X-Total-Count показывает число подходящих записей.
+        if (($filters['type'] ?? '') !== '') {
+            $where[] = 'e.type = :type';
+            $params['type'] = $filters['type'];
+        }
+        if (($filters['user_id'] ?? null) !== null) {
+            $where[] = 'e.user_id = :user_id';
+            $params['user_id'] = (int) $filters['user_id'];
+        }
+        if (($filters['from'] ?? '') !== '') {
+            $where[] = 'e.occurred_at >= CAST(:from AS date)';          // с начала этого дня
+            $params['from'] = $filters['from'];
+        }
+        if (($filters['to'] ?? '') !== '') {
+            $where[] = 'e.occurred_at < CAST(:to AS date) + 1';         // до конца этого дня включительно (до начала следующего)
+            $params['to'] = $filters['to'];
+        }
 
         return [$where ? 'WHERE ' . implode(' AND ', $where) : '', $params];
     }
