@@ -1,7 +1,7 @@
 <?php
-// app/Core/Events.php — журнал событий приложения (лабораторная работа №12; в лабораторной работе №14 добавлена выгрузка в ClickHouse).
+// app/Core/Events.php — журнал событий приложения (лаборатория №12).
 //
-// Событие — запись о том, что произошло в системе: «Игорь вошёл», «Анна удалила задачу 5», «сервер вернул ошибку».
+// Событие — запись о том, что произошло в системе: «Алексей вошёл», «Вика удалила книгу 5», «сервер вернул ошибку».
 // Журнал — таблица events в PostgreSQL. По ней видно, что происходит с приложением, и из неё считается аналитика
 // (кто и как часто работает, где бывают ошибки). Событие пишется в обработчике запроса сразу, в той же базе.
 //
@@ -18,23 +18,26 @@ use App\Jobs\Jobs;
 final class Events
 {
     // Какие события бывают и к какой категории относятся (ГОТОВО).
-    //   auth   — вход и выход,   data — изменение данных,   system — ошибки и сбои самого приложения,   search — поисковые запросы
+    //   auth   — вход и выход,   data — изменение данных,   system — ошибки и сбои самого приложения
     public const TYPES = [
+        'search' => 'search',
         'login'           => 'auth',     // успешный вход
         'logout'          => 'auth',     // выход
         'login_failed'    => 'auth',     // неудачная попытка входа
-        'task_created'    => 'data',
-        'task_updated'    => 'data',
-        'task_deleted'    => 'data',
-        'project_created' => 'data',
-        'project_updated' => 'data',
-        'project_deleted' => 'data',
+        'borrow_created' => 'data',
+        'borrow_updated' => 'data',
+        'borrow_deleted' => 'data',
+        'book_created' => 'data',
+        'book_updated' => 'data',
+        'book_deleted' => 'data',
+        'reader_created' => 'data',
+        'reader_updated' => 'data',
+        'reader_deleted' => 'data',
         'server_error'    => 'system',   // ответ 500 или 503
-        'search'          => 'search',   // поисковый запрос (лабораторная работа №13)
     ];
 
-    // Ключи, значения которых нельзя записывать в журнал (ГОТОВО: список; удаление ключей пишете вы в TODO 1.2).
-    public const SECRET_KEYS = ['password', 'password_hash', 'token', 'authorization', 'secret'];
+    // Ключи, значения которых нельзя записывать в журнал.
+    public const SECRET_KEYS = ['password', 'password_hash', 'token', 'authorization', 'secret', 'access_token', 'refresh_token', 'api_key', 'cookie', 'set-cookie'];
 
     // Номер запроса (ГОТОВО): 16 случайных символов, одинаковые у всех событий одного запроса.
     // Он же отдаётся клиенту в заголовке X-Request-Id: по нему событие в журнале связывают с конкретным запросом.
@@ -45,11 +48,11 @@ final class Events
     }
 
     // Записывает событие в журнал.
-    //   $type        — тип из Events::TYPES ('login', 'task_created', ...)
-    //   $description — короткое описание словами: «Вход в систему: Анна Петрова»
+    //   $type        — тип из Events::TYPES ('login', 'borrow_created', ...)
+    //   $description — короткое описание словами: «Вход в систему: Вика»
     //   $options     — необязательные данные:
     //       'user_id'     — кто выполнил действие (если не указан, берётся вошедший участник из токена запроса)
-    //       'entity_type' — над чем выполнено действие ('task', 'project', 'user')
+    //       'entity_type' — над чем выполнено действие ('borrow', 'book', 'reader', 'user')
     //       'entity_id'   — номер объекта
     //       'details'     — любые дополнительные данные (массив): они сохраняются как JSON; секретные ключи удаляются
     public static function log(string $type, string $description, array $options = []): void
@@ -109,11 +112,38 @@ final class Events
     {
         $clean = [];
         foreach ($details as $key => $value) {
-            if (is_string($key) && in_array(strtolower($key), self::SECRET_KEYS, true)) {
+            if (is_string($key) && in_array(strtolower(trim($key)), self::SECRET_KEYS, true)) {
                 continue;                                                // секретный ключ: пропускаем вместе со значением
             }
             $clean[$key] = is_array($value) ? self::clean($value) : $value;   // вложенные массивы чистим так же
         }
         return $clean;
+    }
+
+    public static function change(string $entity, string $action, array $item, ?array $before = null): void
+    {
+        $names = ['borrow' => 'Выдача', 'book' => 'Книга', 'reader' => 'Читатель'];
+        $verbs = ['created' => 'создание', 'updated' => 'изменение', 'deleted' => 'удаление'];
+        $fields = match ($entity) {
+            'borrow' => ['reader_id', 'book_id', 'status', 'due_date'],
+            'book' => ['title', 'author', 'genre', 'year'],
+            'reader' => ['name', 'card_number'],
+        };
+        $details = match ($entity) {
+            'borrow' => ['title' => $item['book_title'], 'reader_id' => $item['reader_id']],
+            'book' => ['title' => $item['title']],
+            'reader' => ['card_number' => $item['card_number']],
+        };
+        if ($before !== null) {
+            $details['changed'] = array_values(array_filter($fields, fn($key) => $before[$key] !== $item[$key]));
+            if (in_array('status', $details['changed'], true)) {
+                $details['status'] = [$before['status'], $item['status']];
+            }
+        }
+        self::log($entity . '_' . $action, $names[$entity] . ' №' . $item['id'] . ': ' . $verbs[$action], [
+            'entity_type' => $entity,
+            'entity_id' => $item['id'],
+            'details' => $details,
+        ]);
     }
 }

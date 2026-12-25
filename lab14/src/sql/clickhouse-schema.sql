@@ -19,12 +19,12 @@ CREATE TABLE IF NOT EXISTS events
 (
     id           UInt64,                          -- номер события в PostgreSQL (по нему выгрузка понимает, что уже перенесено)
     occurred_at  DateTime64(3, 'UTC'),            -- когда произошло
-    type         LowCardinality(String),          -- login, task_created, server_error, search ...
+    type         LowCardinality(String),          -- login, borrow_created, server_error, search ...
     category     LowCardinality(String),          -- auth, data, system, search
     user_id      UInt32,                          -- 0 — участник неизвестен
     user_name    LowCardinality(String),          -- имя участника на момент выгрузки (пусто, если неизвестен)
-    user_role    LowCardinality(String),          -- manager, developer, tester
-    entity_type  LowCardinality(String),          -- task, project, user (пусто, если не относится к объекту)
+    user_role    LowCardinality(String),          -- admin, librarian
+    entity_type  LowCardinality(String),          -- borrow, book, reader, user (пусто, если не относится к объекту)
     entity_id    UInt32,                          -- номер объекта (0, если не относится)
     description  String,
     details      String,                          -- дополнительные данные: JSON в виде текста (читаются функциями JSONExtract...)

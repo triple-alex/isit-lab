@@ -1,5 +1,5 @@
 <?php
-// bin/seed-search-events.php — добавляет в журнал правдоподобные события поиска (ГОТОВО: менять не нужно).
+// bin/seed-search-events.php — добавляет в журнал правдоподобные события поиска.
 //
 // Зачем: чтобы анализировать, что и как часто ищут, нужны тысячи поисковых запросов, а при ручной работе их набирается десяток.
 // Скрипт создаёт события типа search за последние дни: популярные запросы повторяются чаще редких, ищут в рабочие часы и по будням,
@@ -21,6 +21,7 @@ $count = max(1, (int) ($o['count'] ?? 2000));
 $days = max(2, (int) ($o['days'] ?? 30));
 mt_srand((int) ($o['seed'] ?? 14));
 
+date_default_timezone_set('UTC');
 $pdo = App\Core\Database::connection();
 if (isset($o['clear'])) {
     $removed = $pdo->exec("DELETE FROM events WHERE type = 'search' AND details->>'synthetic' = 'true'");
@@ -44,12 +45,11 @@ function weighted(array $weights): string|int
     return array_key_last($weights);
 }
 
-// Что ищут: запрос => (вес, сколько обычно находится). Нулевое «находится» — запросы с опечатками и неизвестными словами.
+// Запрос, вес, число совпадений в учебном наборе.
 $queries = [
-    'форма' => [30, 12], 'отчёт' => [26, 9], 'уведомление' => [18, 6], 'экран входа' => [14, 3], 'каталог' => [11, 4],
-    'поиск' => [9, 5], 'авторизация' => [8, 2], 'тексты' => [6, 4], 'квартальный отчёт' => [5, 2], 'макет' => [4, 3],
-    'форсма' => [4, 11], 'отчет за квартал' => [3, 2], 'паспорт' => [3, 0], 'заказчик' => [3, 7], 'договор' => [2, 0],
-    'bug' => [2, 0], 'иконки' => [2, 1], 'релиз' => [2, 2],
+    'Пушкин' => [42, 3], 'войной' => [24, 1], 'роман' => [20, 6],
+    'Гоголь' => [16, 0], 'Дубровский' => [13, 1], 'Толстой' => [10, 1],
+    'астрономия' => [8, 0], 'Мастер' => [7, 1], 'Тургенев' => [5, 1], 'Онегин' => [4, 1],
 ];
 $weights = array_map(fn(array $q): int => $q[0], $queries);
 
@@ -78,15 +78,18 @@ for ($n = 0; $n < $count; $n++) {
 
     $q = (string) weighted($weights);
     $user = $users[mt_rand(0, count($users) - 1)];
-    $found = $queries[$q][1] === 0 ? 0 : max(1, $queries[$q][1] + mt_rand(-2, 2));
+    $found = $queries[$q][1];
     $engine = mt_rand(0, 99) < 94 ? 'opensearch' : 'postgres';                  // изредка OpenSearch недоступен, и поиск идёт через PostgreSQL
+    if ($engine === 'postgres' && !in_array($q, ['Дубровский', 'Мастер', 'Онегин'], true)) {
+        $found = 0;
+    }
     $tookMs = $engine === 'opensearch' ? mt_rand(6, 45) : mt_rand(2, 12);
     if (mt_rand(0, 99) < 3) {
         $tookMs += mt_rand(80, 300);                                            // редкие медленные запросы
     }
     $rows[] = [
         $at->format('Y-m-d H:i:sP'), $user['id'], 'Поиск: «' . $q . '» (найдено: ' . $found . ')',
-        json_encode(['synthetic' => true, 'q' => $q, 'found' => $found, 'took_ms' => $tookMs, 'engine' => $engine, 'status' => '', 'project_id' => null], JSON_UNESCAPED_UNICODE),
+        json_encode(['synthetic' => true, 'q' => $q, 'found' => $found, 'took_ms' => $tookMs, 'engine' => $engine, 'status' => '', 'reader_id' => null], JSON_UNESCAPED_UNICODE),
         '10.0.1.' . (5 + ($user['id'] - 1) * 6), bin2hex(random_bytes(8)),
     ];
 }

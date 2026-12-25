@@ -13,7 +13,7 @@
 -- Время в таблице хранится в UTC: «день» и «час» считаются по UTC (в Москве часы на три больше).
 -- =====================================================================
 
--- @query 0. Пример (ГОТОВО): сколько событий и какая доля ошибок по дням (последние 7 дней)
+-- @query 0. сколько событий и какая доля ошибок по дням (последние 7 дней)
 SELECT toDate(occurred_at)                    AS day,
        count()                                AS total,
        countIf(type = 'server_error')         AS errors,
@@ -36,7 +36,7 @@ WHERE occurred_at >= now() - INTERVAL 14 DAY
 GROUP BY day
 ORDER BY day;
 
--- @query 3. Пять самых активных участников (сколько действий выполнил каждый)
+-- @query 3. Самые активные сотрудники (сколько действий выполнил каждый)
 SELECT user_name AS name, user_role AS role, count() AS actions
 FROM events
 WHERE user_id != 0
@@ -59,7 +59,7 @@ FROM events
 GROUP BY hour
 ORDER BY hour;
 
--- @query 6. Пример (ГОТОВО): самые частые поисковые запросы, их среднее время и сколько раз ничего не нашлось
+-- @query 6. самые частые поисковые запросы, их среднее время и сколько раз ничего не нашлось
 SELECT JSONExtractString(details, 'q')                            AS query,
        count()                                                    AS searches,
        round(avg(JSONExtractUInt(details, 'took_ms')), 1)         AS avg_ms,

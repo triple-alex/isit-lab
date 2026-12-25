@@ -37,6 +37,7 @@ $queries = [
 
 try {
     $pdo = Database::connection();
+    $pdo->exec("SET TIME ZONE 'UTC'");
     $rowsPg = (int) $pdo->query('SELECT COUNT(*) FROM events_big')->fetchColumn();
     $rowsCh = (int) ClickHouse::query('SELECT count() AS n FROM events_big')[0]['n'];
 } catch (Throwable $e) {
@@ -63,7 +64,7 @@ foreach ($queries as $name => [$pgSql, $chSql]) {
     $pg = $measure(fn() => $pdo->query($pgSql)->fetchAll());
     $ch = $measure(fn() => ClickHouse::query($chSql));
     $rows[] = [$name, $pg, $ch];
-    printf("| %s | %s | %s | ×%s |\n", $name, number_format($pg, 0, ',', ''), number_format($ch, $ch < 10 ? 1 : 0, ',', ''), number_format($pg / max(0.1, $ch), 1, ',', ''));
+    printf("| %s | %s | %s | ×%s |\n", $name, number_format($pg, 2, ',', ''), number_format($ch, 2, ',', ''), number_format($pg / max(0.1, $ch), 1, ',', ''));
 }
 
 $sizePg = $pdo->query("SELECT pg_total_relation_size('events_big')")->fetchColumn();

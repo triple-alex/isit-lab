@@ -1,24 +1,15 @@
-# PostgreSQL 16, Redis 7, OpenSearch 2, ClickHouse 25.8 и Grafana 11 для лабораторной работы №14
-# Запуск:           docker compose up -d
-# Консоль psql:     docker compose exec db psql -U postgres -d taskapp
-# Консоль Redis:    docker compose exec redis redis-cli
-# Проверка поиска:  curl http://localhost:9200    (OpenSearch стартует 20–60 секунд; нужно примерно 1,5 ГБ свободной памяти для Docker)
-# Проверка ClickHouse: curl http://localhost:8123/ping    (ответ Ok.)      Grafana: http://localhost:3000 (вход admin / admin)
-# Памяти для всех пяти программ сразу нужно много (около 4 ГБ для Docker). Если её не хватает, запускайте только нужное, например
-# для этой работы:  docker compose up -d db redis clickhouse grafana   (и SEARCH_ENABLED=0 для приложения; тесты: --skip-search)
-# Если порт 5432, 6379, 9200, 8123 или 3000 занят (например, у вас уже установлен Redis или работает база из лабораторной работы №9),
-# запустите на других портах:  DB_PORT=5433 REDIS_PORT=6380 OPENSEARCH_PORT=9201 CLICKHOUSE_PORT=8124 GRAFANA_PORT=3001 docker compose up -d
-# и передайте те же порты приложению и воркеру:  DB_PORT=5433 REDIS_PORT=6380 OPENSEARCH_PORT=9201 CLICKHOUSE_PORT=8124 php -S localhost:8000 -t public
-#                                               DB_PORT=5433 REDIS_PORT=6380 OPENSEARCH_PORT=9201 CLICKHOUSE_PORT=8124 php bin/worker.php
+name: library14
+# Отдельная учебная база на localhost:55439.
+# Для смены порта задайте DB_PORT перед запуском Docker Compose и PHP.
 services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_DB: taskapp
-      POSTGRES_USER: postgres
+      POSTGRES_DB: library14
+      POSTGRES_USER: lab9
       POSTGRES_PASSWORD: secret
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-55439}:5432"
     volumes:
       - ./sql:/sql
       - pgdata14:/var/lib/postgresql/data
@@ -26,9 +17,9 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
 
-  # Поисковый сервер. Один узел, без защиты (только для учёбы!), память ограничена 512 МБ, чтобы он помещался в Docker.
   opensearch:
     image: opensearchproject/opensearch:2.17.1
     environment:
@@ -43,18 +34,17 @@ services:
         soft: 65536
         hard: 65536
     ports:
-      - "${OPENSEARCH_PORT:-9200}:9200"
+      - "127.0.0.1:${OPENSEARCH_PORT:-9213}:9200"
     volumes:
       - osdata14:/usr/share/opensearch/data
 
-  # Аналитическая база ClickHouse. Файл clickhouse/low-memory.xml уменьшает её аппетит: по умолчанию ClickHouse рассчитан на большие серверы.
   clickhouse:
     image: clickhouse/clickhouse-server:25.8.4
     environment:
       CLICKHOUSE_USER: app                  # пользователь приложения (обычная учётная запись default для приложения не используется)
       CLICKHOUSE_PASSWORD: secret
     ports:
-      - "${CLICKHOUSE_PORT:-8123}:8123"     # HTTP-интерфейс: через него работают приложение, curl и Grafana
+      - "127.0.0.1:${CLICKHOUSE_PORT:-8124}:8123"     # HTTP-интерфейс: через него работают приложение, curl и Grafana
     ulimits:
       nofile:
         soft: 262144
@@ -80,7 +70,7 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3014}:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

@@ -1,27 +1,30 @@
--- =====================================================================
--- Лабораторная работа №10. Большой объём данных для измерения скорости
--- На 7 задачах любой запрос выполняется мгновенно и кеш не даёт заметного выигрыша.
--- Поэтому добавляем 49 проектов и 500 000 задач. Загрузка: php bin/load-bigdata.php (несколько секунд).
--- Внимание: после загрузки автотесты запускать не нужно без php bin/reset-db.php (они рассчитаны на 7 задач).
--- =====================================================================
+-- Дополнительные записи только для проверки времени выполнения запросов.
+SELECT setseed(0.42);
 
-SELECT setseed(0.42);                                   -- одинаковое «случайное» заполнение при каждом запуске
+INSERT INTO readers (name, card_number)
+SELECT 'Читатель ' || i, 'T' || i FROM generate_series(1, 1000) AS i;
 
-INSERT INTO projects (title, description)
-SELECT 'Проект №' || i, 'Сгенерированный проект для измерений'
-FROM generate_series(1, 49) AS i;
+INSERT INTO books (title, year, genre)
+SELECT 'Книга ' || i, 2000 + i % 25, 'Роман' FROM generate_series(1, 500) AS i;
 
-INSERT INTO tasks (project_id, title, description, status, priority, due_date, created_at)
-SELECT p.ids[1 + floor(random() * cardinality(p.ids))::int],
-       'Тестовая задача №' || g.i,
-       '',
-       CASE WHEN g.r < 0.60 THEN 'done'                 -- 60% выполнено
-            WHEN g.r < 0.85 THEN 'in_progress'          -- 25% в работе
-            ELSE 'new' END,                             -- 15% новых
-       (ARRAY['low', 'medium', 'high'])[1 + floor(random() * 3)::int],
-       DATE '2025-01-01' + floor(random() * 730)::int,
-       TIMESTAMP '2025-01-01' + random() * INTERVAL '640 days'
-FROM (SELECT i, random() AS r FROM generate_series(1, 500000) AS i) AS g,
-     (SELECT array_agg(id) AS ids FROM projects) AS p;
+INSERT INTO authors (name) VALUES ('Учебный автор');
+INSERT INTO book_authors (book_id, author_id)
+SELECT id, (SELECT id FROM authors WHERE name = 'Учебный автор')
+FROM books WHERE title LIKE 'Книга %';
 
-ANALYZE;                                                -- обновить статистику для планировщика запросов
+WITH r AS (SELECT array_agg(id ORDER BY id) AS ids FROM readers),
+     k AS (SELECT array_agg(id ORDER BY id) AS ids FROM books)
+INSERT INTO borrows (reader_id, book_id, due_date, status)
+SELECT r.ids[1 + floor(random() * cardinality(r.ids))::integer],
+       k.ids[1 + floor(random() * cardinality(k.ids))::integer],
+       CURRENT_DATE + CASE WHEN value >= 0.7 AND value < 0.9 THEN 7 ELSE -7 END,
+       CASE WHEN value < 0.7 THEN 'returned'
+            WHEN value < 0.9 THEN 'issued'
+            ELSE 'overdue' END
+FROM (SELECT random() AS value FROM generate_series(1, 200000)) AS sample, r, k;
+
+ANALYZE readers;
+ANALYZE books;
+ANALYZE borrows;
+
+SELECT count(*) AS total_borrows FROM borrows;

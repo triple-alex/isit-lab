@@ -35,12 +35,12 @@ try {
         ClickHouse::execute(
             "INSERT INTO events_big
              SELECT number + 1 AS id,
-                    now() - toIntervalSecond(rand() % 7776000) AS occurred_at,
-                    multiIf(r < 32, 'task_updated', r < 46, 'login', r < 60, 'task_created', r < 69, 'logout', r < 89, 'search',
-                            r < 92, 'task_deleted', r < 95, 'login_failed', r < 96, 'server_error', 'project_updated') AS type,
-                    toUInt32(1 + floor(500 * pow(rand() / 4294967295, 2))) AS user_id,
-                    toUInt32(5 + floor(200 * pow(rand() / 4294967295, 3))) AS duration_ms
-             FROM (SELECT number, rand() % 100 AS r FROM numbers($from, " . ($to - $from) . ')) AS t'
+                    now() - toIntervalSecond(rand(1) % 7776000) AS occurred_at,
+                    multiIf(r < 32, 'borrow_updated', r < 46, 'login', r < 60, 'borrow_created', r < 69, 'logout', r < 89, 'search',
+                            r < 92, 'borrow_deleted', r < 95, 'login_failed', r < 96, 'server_error', 'book_updated') AS type,
+                    toUInt32(1 + floor(500 * pow(rand(2) / 4294967295, 2))) AS user_id,
+                    toUInt32(5 + floor(200 * pow(rand(3) / 4294967295, 3))) AS duration_ms
+             FROM (SELECT number, rand(4) % 100 AS r FROM numbers($from, " . ($to - $from) . ')) AS t'
         );
         printf("создано строк: %d из %d\n", $to, $count);
     }

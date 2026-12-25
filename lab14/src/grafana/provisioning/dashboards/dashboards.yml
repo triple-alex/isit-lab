@@ -4,7 +4,7 @@ providers:
   - name: lab14
     type: file
     disableDeletion: false
-    allowUiUpdates: true             # панель можно править в браузере; чтобы сохранить правку в файл, экспортируйте JSON (см. docs/grafana.md)
+    allowUiUpdates: true             # панель можно править в браузере; чтобы сохранить правку в файл, экспортируйте JSON
     updateIntervalSeconds: 10
     options:
       path: /var/lib/grafana/dashboards
