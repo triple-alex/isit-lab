@@ -1,7 +1,4 @@
 <?php
-// bin/search-check.php — проверка подключения приложения к OpenSearch и состояния поискового индекса.
-// Запуск:  php bin/search-check.php      Код завершения: 0 — OpenSearch отвечает, 1 — нет.
-// Проверяет задания 1.1 (request) и 1.2 (ping); индекс создаёт и наполняет php bin/reindex.php.
 
 declare(strict_types=1);
 
@@ -14,6 +11,16 @@ use App\Core\Search;
 
 if (!extension_loaded('curl')) {
     echo "Не установлено расширение PHP curl.\n";
+    exit(1);
+}
+$url = config('search')['url'];
+if (!config('search')['enabled']) {
+    echo "Поиск через OpenSearch выключен (SEARCH_ENABLED=0): работает запасной вариант на PostgreSQL.\n";
+    exit(1);
+}
+if (!Search::ping()) {
+    echo "OpenSearch не отвечает ($url).\n";
+    echo "Проверьте запуск OpenSearch и порт OPENSEARCH_PORT.\n";
     exit(1);
 }
 $url = config('search')['url'];

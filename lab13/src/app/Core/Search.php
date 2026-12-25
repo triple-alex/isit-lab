@@ -1,17 +1,4 @@
 <?php
-// app/Core/Search.php — полнотекстовый поиск по задачам в OpenSearch (лекция 4.1).
-//
-// OpenSearch — отдельный сервер, который умеет искать по тексту: находит «форму» по запросу «форма», прощает опечатки,
-// сортирует результаты по релевантности (насколько хорошо запись подходит запросу) и подсвечивает найденные слова.
-// PostgreSQL остаётся главным хранилищем («источником правды»), а OpenSearch хранит только поисковую копию задач.
-//
-// Как это устроено:
-//   • Приложение общается с OpenSearch по HTTP: отправляет JSON, получает JSON (метод request()).
-//   • Данные хранятся в ИНДЕКСЕ (аналог таблицы). Документ — это JSON-копия одной задачи (вместе с названием её проекта).
-//   • Индекс называется tasks_v<время>, а приложение обращается к нему по ПСЕВДОНИМУ (alias) tasks.
-//     Псевдоним — это второе имя индекса. При полной переиндексации (reindexAll) строится новый индекс, а псевдоним
-//     переключается на него одной неделимой операцией: поиск не прерывается ни на секунду.
-//   • Копия обновляется при каждом изменении задачи фоновой задачей search_index (app/Jobs/SearchIndexJob.php).
 
 declare(strict_types=1);
 
@@ -19,21 +6,12 @@ namespace App\Core;
 
 final class Search
 {
-    // Имя псевдонима: приложение всегда обращается к нему (ГОТОВО)
     public static function alias(): string
     {
         return config('search')['index'];
     }
 
-    // ---------------------------------------------------------------------
-    // Часть 1. Подключение
-    // ---------------------------------------------------------------------
 
-    // Отправляет запрос OpenSearch и возвращает ['status' => код ответа, 'json' => разобранный ответ или null].
-    //   $method — 'GET', 'PUT', 'POST', 'DELETE';  $path — адрес внутри OpenSearch, например '/tasks/_search';
-    //   $body   — тело: массив превращается в JSON; строка отправляется как есть (так передаётся пакет для _bulk, см. bulk());
-    //   $query  — параметры адреса, например ['refresh' => 'wait_for'].
-    // Если OpenSearch не отвечает (не запущен, неверный порт), метод бросает исключение с кодом 503: так же ведёт себя Queue::redis().
     public static function request(string $method, string $path, array|string|null $body = null, array $query = []): array
     {
         $c = config('search');
@@ -46,9 +24,9 @@ final class Search
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST  => $method,
-            CURLOPT_RETURNTRANSFER => true,                    // вернуть ответ строкой, а не печатать
+            CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER     => $headers,
-            CURLOPT_CONNECTTIMEOUT => $c['connect_timeout'],   // недоступный сервер не должен «вешать» запрос
+            CURLOPT_CONNECTTIMEOUT => $c['connect_timeout'],
             CURLOPT_TIMEOUT        => $c['timeout'],
         ]);
         if ($body !== null) {
@@ -56,7 +34,7 @@ final class Search
         }
 
         $text = curl_exec($ch);
-        if ($text === false) {                                 // нет связи: сервер выключен, неверный адрес или порт
+        if ($text === false) {
             $error = curl_error($ch);
             throw new \RuntimeException('Поиск недоступен: OpenSearch не отвечает (' . $c['url'] . '): ' . $error, 503);
         }
@@ -64,18 +42,16 @@ final class Search
         return ['status' => $status, 'json' => json_decode($text, true)];
     }
 
-    // Отвечает ли OpenSearch: true — да, false — нет.
     public static function ping(): bool
     {
         try {
-            $r = self::request('GET', '/');                    // корневой адрес возвращает название кластера и версию
+            $r = self::request('GET', '/');
             return $r['status'] === 200 && isset($r['json']['version']['number']);
         } catch (\RuntimeException $e) {
-            return false;                                      // нет связи: поиск недоступен
+            return false;
         }
     }
 
-    // Версия OpenSearch для вывода в скриптах (ГОТОВО).
     public static function version(): string
     {
         try {
@@ -85,40 +61,33 @@ final class Search
         }
     }
 
-    // ---------------------------------------------------------------------
-    // Часть 2. Индекс и пакетная загрузка
-    // ---------------------------------------------------------------------
 
-    // Устройство индекса: какие поля есть у документа и как OpenSearch должен их обрабатывать.
-    // Возвращает массив, который отправляется в OpenSearch при создании индекса.
     public static function mapping(): array
     {
         return [
             'settings' => [
-                'number_of_shards'   => 1,                     // один узел и мало данных: одного «осколка» хватает
-                'number_of_replicas' => 0,                     // копий на других узлах нет (узел один)
+                'number_of_shards'   => 1,
+                'number_of_replicas' => 0,
             ],
             'mappings' => [
                 'properties' => [
-                    'id'            => ['type' => 'integer'],  // номер задачи (по нему упорядочиваем результаты с одинаковой релевантностью)
+                    'id'            => ['type' => 'integer'],
                     'title'         => [
-                        'type'     => 'text',                  // text: текст разбирается на слова и ищется по словам
-                        'analyzer' => 'russian',               // анализатор russian: приводит слова к основе («формы» → «форм») и отбрасывает «и», «в», «на»
-                        'fields'   => ['raw' => ['type' => 'keyword', 'ignore_above' => 256]],   // title.raw: строка целиком (для сортировки)
+                        'type'     => 'text',
+                        'analyzer' => 'russian',
+                        'fields'   => ['raw' => ['type' => 'keyword', 'ignore_above' => 256]],
                     ],
-                    'description'   => ['type' => 'text', 'analyzer' => 'russian'],
-                    'project_title' => ['type' => 'text', 'analyzer' => 'russian'],     // название проекта: задачу можно найти по проекту
-                    'project_id'    => ['type' => 'integer'],  // фильтр: число
-                    'status'        => ['type' => 'keyword'],  // keyword: значение целиком, без разбора на слова (фильтры, группировки)
-                    'priority'      => ['type' => 'keyword'],
+                    'genre'         => ['type' => 'text', 'analyzer' => 'russian'],
+                    'author'        => ['type' => 'text', 'analyzer' => 'russian'],
+                    'reader_id'     => ['type' => 'integer'],
+                    'status'        => ['type' => 'keyword'],
+                    'book_id'       => ['type' => 'integer'],
                     'due_date'      => ['type' => 'date', 'format' => 'yyyy-MM-dd'],
-                    'created_at'    => ['type' => 'date'],
                 ],
             ],
         ];
     }
 
-    // Создаёт новый пустой индекс с нашей структурой (ГОТОВО).
     public static function createIndex(string $name): void
     {
         $r = self::request('PUT', '/' . $name, self::mapping());
@@ -127,18 +96,16 @@ final class Search
         }
     }
 
-    // Загружает пачку документов одним запросом (операция _bulk). Загружать по одному документу тысячи раз слишком долго.
-    //   $docs  — список документов, $index — имя индекса (или псевдонима), куда кладём.
     public static function bulk(array $docs, string $index): void
     {
         $lines = [];
         foreach ($docs as $doc) {
-            $lines[] = json_encode(['index' => ['_id' => $doc['id']]]);                 // строка 1: что делаем и с каким номером
-            $lines[] = json_encode($doc, JSON_UNESCAPED_UNICODE);                       // строка 2: сам документ
+            $lines[] = json_encode(['index' => ['_id' => $doc['id']]]);
+            $lines[] = json_encode($doc, JSON_UNESCAPED_UNICODE);
         }
         $params = $index === self::alias() ? ['require_alias' => 'true'] : [];
-        $r = self::request('POST', '/' . $index . '/_bulk', implode("\n", $lines) . "\n", $params);   // формат NDJSON: каждая строка — отдельный JSON, в конце перевод строки
-        if ($r['status'] !== 200 || !empty($r['json']['errors'])) {                      // errors = true: часть документов не принята
+        $r = self::request('POST', '/' . $index . '/_bulk', implode("\n", $lines) . "\n", $params);
+        if ($r['status'] !== 200 || !empty($r['json']['errors'])) {
             $reason = 'код ' . $r['status'];
             foreach ($r['json']['items'] ?? [] as $item) {
                 if (isset($item['index']['error'])) {
@@ -150,17 +117,13 @@ final class Search
         }
     }
 
-    // Полная переиндексация (ГОТОВО): строит НОВЫЙ индекс из PostgreSQL и переключает на него псевдоним, старый удаляет.
-    // Пока идёт загрузка, поиск работает по старому индексу; переключение псевдонима — одна неделимая операция.
-    // Возвращает ['index' => имя нового индекса, 'count' => сколько задач, 'seconds' => время, 'removed' => старые индексы].
     public static function reindexAll(int $batchSize = 500): array
     {
         $started = microtime(true);
-        $new = self::alias() . '_v' . (int) (microtime(true) * 1000);   // например tasks_v1731500000000
+        $new = self::alias() . '_v' . (int) (microtime(true) * 1000);
         self::createIndex($new);
 
         try {
-            // На время загрузки отключаем автоматическое обновление индекса (refresh): так загрузка идёт быстрее и тратит меньше памяти.
             self::request('PUT', '/' . $new . '/_settings', ['index' => ['refresh_interval' => '-1']]);
             $count = 0;
             $batch = [];
@@ -168,18 +131,18 @@ final class Search
             $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.id > :last ORDER BY t.id LIMIT ' . $batchSize);
             do {
                 $stmt->execute(['last' => $lastId]);
-                $rows = $stmt->fetchAll();                               // следующая пачка: все задачи с номером больше последнего
+                $rows = $stmt->fetchAll();
                 if ($rows) {
                     self::bulk(array_map([self::class, 'document'], $rows), $new);
                     $lastId = (int) end($rows)['id'];
                     $count += count($rows);
                 }
             } while (count($rows) === $batchSize);
-            self::request('PUT', '/' . $new . '/_settings', ['index' => ['refresh_interval' => '1s']]);   // вернуть обычный режим обновления
-            self::request('POST', '/' . $new . '/_refresh');             // и сразу сделать загруженное видимым для поиска
+            self::request('PUT', '/' . $new . '/_settings', ['index' => ['refresh_interval' => '1s']]);
+            self::request('POST', '/' . $new . '/_refresh');
 
-            $old = [];                                                   // индексы, на которые псевдоним указывал до сих пор
-            $removed = [];                                               // индексы, которые мы удалили
+            $old = [];
+            $removed = [];
             $r = self::request('GET', '/_alias/' . self::alias());
             if ($r['status'] === 200) {
                 $old = array_keys($r['json']);
@@ -188,11 +151,10 @@ final class Search
             foreach ($old as $name) {
                 $actions[] = ['remove' => ['index' => $name, 'alias' => self::alias()]];
             }
-            $r = self::request('POST', '/_aliases', ['actions' => $actions]);   // все действия выполняются одной неделимой операцией
+            $r = self::request('POST', '/_aliases', ['actions' => $actions]);
             if ($r['status'] !== 200) {
                 throw new \RuntimeException('Не удалось переключить псевдоним: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
             }
-            // Старые индексы больше не нужны: удаляем и те, на которые указывал псевдоним, и «осиротевшие» (остались после сбоев)
             $r = self::request('GET', '/_cat/indices/' . self::alias() . '_v*?format=json');
             $leftovers = $r['status'] === 200 ? array_column($r['json'], 'index') : [];
             foreach (array_unique(array_merge($old, $leftovers)) as $name) {
@@ -203,7 +165,7 @@ final class Search
             }
         } catch (\Throwable $e) {
             try {
-                self::request('DELETE', '/' . $new);                     // ничего не вышло: убираем недостроенный индекс
+                self::request('DELETE', '/' . $new);
             } catch (\Throwable $ignored) {
             }
             throw $e;
@@ -211,110 +173,119 @@ final class Search
         return ['index' => $new, 'count' => $count, 'seconds' => microtime(true) - $started, 'removed' => $removed];
     }
 
-    // ---------------------------------------------------------------------
-    // Часть 3. Индексация: перенос данных из PostgreSQL в OpenSearch
-    // ---------------------------------------------------------------------
 
-    // Документ для OpenSearch из строки базы (ГОТОВО). В строке есть и название проекта (project_title).
     public static function document(array $row): array
     {
         return [
             'id'            => (int) $row['id'],
             'title'         => $row['title'],
-            'description'   => $row['description'],
-            'project_id'    => (int) $row['project_id'],
-            'project_title' => $row['project_title'],
+            'genre'         => $row['genre'],
+            'reader_id'     => (int) $row['reader_id'],
+            'author'        => $row['author'],
             'status'        => $row['status'],
-            'priority'      => $row['priority'],
-            'due_date'      => $row['due_date'],                       // 'ГГГГ-ММ-ДД' или null
-            'created_at'    => date('c', strtotime((string) $row['created_at'])),
+            'book_id'       => $row['book_id'],
+            'due_date'      => $row['due_date'],
         ];
     }
 
-    private const SELECT = 'SELECT t.id, t.project_id, t.title, t.description, t.status, t.priority, t.due_date, t.created_at, p.title AS project_title
-                            FROM tasks t JOIN projects p ON p.id = t.project_id';
+    private const SELECT = "SELECT t.id, t.book_id, t.reader_id, t.status, t.due_date, b.title, b.genre,
+        (SELECT string_agg(a.name, ', ' ORDER BY a.id) FROM authors a
+         JOIN book_authors ba ON ba.author_id = a.id WHERE ba.book_id = b.id) AS author
+        FROM borrows t JOIN books b ON t.book_id = b.id";
 
-    // Документ одной задачи по её номеру: данные берутся из PostgreSQL ПРЯМО СЕЙЧАС. null, если задачи уже нет (ГОТОВО).
-    public static function taskDocument(int $taskId): ?array
+    public static function postgres(string $q, string $status = '', ?int $readerId = null, int $limit = 10, int $offset = 0): array
+    {
+        $where = ' WHERE b.title ILIKE :q';
+        $params = ['q' => '%' . $q . '%'];
+        if ($status !== '') {
+            $where .= ' AND t.status = :status';
+            $params['status'] = $status;
+        }
+        if ($readerId !== null) {
+            $where .= ' AND t.reader_id = :reader';
+            $params['reader'] = $readerId;
+        }
+        $db = Database::connection();
+        $count = $db->prepare('SELECT count(*) FROM borrows t JOIN books b ON t.book_id = b.id' . $where);
+        $count->execute($params);
+        $stmt = $db->prepare(self::SELECT . $where . ' ORDER BY t.id LIMIT :limit OFFSET :offset');
+        $stmt->execute($params + ['limit' => $limit, 'offset' => $offset]);
+        $rows = array_map(fn($row) => self::formatHit(['_source' => self::document($row)]), $stmt->fetchAll());
+        return ['total' => (int) $count->fetchColumn(), 'results' => $rows];
+    }
+
+    public static function borrowDocument(int $borrowId): ?array
     {
         $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.id = :id');
-        $stmt->execute(['id' => $taskId]);
+        $stmt->execute(['id' => $borrowId]);
         $row = $stmt->fetch();
         return $row ? self::document($row) : null;
     }
 
-    // Документы всех задач одного проекта (ГОТОВО): нужны, когда проект переименовали.
-    public static function projectDocuments(int $projectId): array
+    public static function bookDocuments(int $bookId): array
     {
-        $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.project_id = :id ORDER BY t.id');
-        $stmt->execute(['id' => $projectId]);
+        $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.book_id = :id ORDER BY t.id');
+        $stmt->execute(['id' => $bookId]);
         return array_map([self::class, 'document'], $stmt->fetchAll());
     }
 
-    // Кладёт в индекс один документ (или заменяет, если документ с таким номером уже есть).
-    // Повторный вызов с теми же данными ничего не портит: такая операция называется идемпотентной.
     public static function indexDocument(array $doc): void
     {
-        // PUT /tasks/_doc/5: документ с номером 5. require_alias — «работай только через псевдоним»: если индекса ещё нет, это ошибка,
-        // а не молчаливое создание индекса со случайной структурой. refresh=wait_for — дождаться, пока документ станет виден поиску.
         $r = self::request('PUT', '/' . self::alias() . '/_doc/' . $doc['id'], $doc, ['refresh' => 'wait_for', 'require_alias' => 'true']);
-        if (!in_array($r['status'], [200, 201], true)) {       // 201 — документ создан, 200 — заменён
-            throw new \RuntimeException('Не удалось проиндексировать задачу №' . $doc['id'] . ': ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        if (!in_array($r['status'], [200, 201], true)) {
+            throw new \RuntimeException('Не удалось проиндексировать выдачу №' . $doc['id'] . ': ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
         }
     }
 
-    // Удаляет документ задачи из индекса. Если документа уже нет, это не ошибка (повтор безопасен).
-    public static function deleteDocument(int $taskId): void
+    public static function deleteDocument(int $borrowId): void
     {
-        $r = self::request('DELETE', '/' . self::alias() . '/_doc/' . $taskId, null, ['refresh' => 'wait_for']);
-        if (!in_array($r['status'], [200, 404], true)) {       // 404 — документа не было: цель достигнута
-            throw new \RuntimeException('Не удалось удалить задачу №' . $taskId . ' из поиска: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        $r = self::request('DELETE', '/' . self::alias() . '/_doc/' . $borrowId, null, ['refresh' => 'wait_for']);
+        if (!in_array($r['status'], [200, 404], true)) {
+            throw new \RuntimeException('Не удалось удалить выдачу №' . $borrowId . ' из поиска: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
         }
     }
 
-    // ---------------------------------------------------------------------
-    // Часть 4. Поиск
-    // ---------------------------------------------------------------------
 
-    // Ищет задачи. Возвращает ['total' => сколько всего найдено, 'took' => сколько миллисекунд искал OpenSearch, 'results' => [...]].
-    //   $q — слова для поиска;  $status, $projectId — необязательные фильтры;  $limit, $offset — страница результатов.
-    public static function search(string $q, string $status = '', ?int $projectId = null, int $limit = 10, int $offset = 0): array
+    public static function search(string $q, string $status = '', ?int $readerId = null, int $limit = 10, int $offset = 0): array
     {
-        $filter = [];                                                  // фильтры не влияют на релевантность: они только отсеивают
+        $filter = [];
         if ($status !== '') {
             $filter[] = ['term' => ['status' => $status]];
         }
-        if ($projectId !== null) {
-            $filter[] = ['term' => ['project_id' => $projectId]];
+        if ($readerId !== null) {
+            $filter[] = ['term' => ['reader_id'     => $readerId]];
         }
 
         $body = [
             'from'             => $offset,
             'size'             => $limit,
-            'track_total_hits' => true,                                // считать точное число найденных (по умолчанию считает до 10 000)
+            'track_total_hits' => true,
             'query' => ['bool' => [
                 'must' => [[
-                    'multi_match' => [                                 // искать запрос сразу в нескольких полях
+                    'multi_match' => [
                         'query'     => $q,
-                        'fields'    => ['title^3', 'project_title^2', 'description'],   // ^3 — совпадение в названии втрое важнее, чем в описании
-                        'fuzziness' => 'AUTO',                         // прощать опечатки: «форсма» найдёт «форма»
+                        'fields'    => ['title^3', 'author^2', 'genre'],
+                        'fuzziness' => 'AUTO',
                     ],
                 ]],
                 'filter' => $filter,
             ]],
-            'sort' => [['_score' => 'desc'], ['id' => 'asc']],         // сначала самые релевантные; при равенстве — по номеру
-            'highlight' => [                                           // подсветка: найденные слова оборачиваются в <mark>
-                'encoder'   => 'html',                                 // экранировать HTML в тексте: иначе название «<script>...» попало бы на страницу как код
+            'sort' => [['_score' => 'desc'], ['id' => 'asc']],
+            'highlight' => [
+                'encoder'   => 'html',
                 'pre_tags'  => ['<mark>'],
                 'post_tags' => ['</mark>'],
                 'fields'    => [
-                    'title'         => ['number_of_fragments' => 0],   // название показываем целиком
-                    'project_title' => ['number_of_fragments' => 0],
-                    'description'   => ['number_of_fragments' => 1, 'fragment_size' => 150],   // из описания — один подходящий кусок
+                    'title'         => ['number_of_fragments' => 0],
+                    'author'        => ['number_of_fragments' => 0],
+                    'genre'         => ['number_of_fragments' => 1, 'fragment_size' => 150],
                 ],
             ],
         ];
         $r = self::request('POST', '/' . self::alias() . '/_search', $body);
+        if ($r['status'] === 503) {
+            throw new \RuntimeException('OpenSearch недоступен', 503);
+        }
         if ($r['status'] !== 200) {
             throw new \RuntimeException('Поиск вернул ошибку: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
         }
@@ -325,20 +296,19 @@ final class Search
         ];
     }
 
-    // Один найденный документ в виде, удобном клиенту (ГОТОВО): поля задачи, оценка релевантности и подсвеченные фрагменты.
     public static function formatHit(array $hit): array
     {
         $doc = $hit['_source'];
         return [
             'id'            => $doc['id'],
             'title'         => $doc['title'],
-            'description'   => $doc['description'],
+            'genre'         => $doc['genre'],
             'status'        => $doc['status'],
-            'priority'      => $doc['priority'],
-            'project_id'    => $doc['project_id'],
-            'project_title' => $doc['project_title'],
+            'book_id'       => $doc['book_id'],
+            'reader_id'     => $doc['reader_id'],
+            'author'        => $doc['author'],
             'due_date'      => $doc['due_date'],
-            'score'         => isset($hit['_score']) ? round((float) $hit['_score'], 3) : null,   // насколько запись подходит запросу
+            'score'         => isset($hit['_score']) ? round((float) $hit['_score'], 3) : null,
             'highlight'     => (object) array_map(fn(array $parts): string => implode(' … ', $parts), $hit['highlight'] ?? []),
         ];
     }

@@ -4,7 +4,7 @@
 // Зачем: чтобы анализировать журнал, нужны тысячи событий, а пока вы нажимаете кнопки в приложении, их десятки.
 // Скрипт создаёт события за последние дни так, как они выглядели бы в живой системе:
 //   • по будням активность в разы выше, чем по выходным; днём больше, чем ночью (пики утром и после обеда);
-//   • участники работают с разной интенсивностью (Игорь больше всех, Анна меньше); удаляют задачи и меняют проекты только руководители;
+//   • участники работают с разной интенсивностью (чаще работает библиотекарь); удалять выдачи и менять справочники может только администратор;
 //   • иногда случаются ошибки сервера (у вошедшего участника или до входа), а в один из дней — «авария» с резким скачком ошибок;
 //     бывают и неудачные входы.
 // Все созданные события помечены details.synthetic = true: их легко отличить от настоящих и удалить (--clear).
@@ -40,7 +40,7 @@ if (!$users) {
     fwrite(STDERR, "В базе нет участников: сначала php bin/reset-db.php\n");
     exit(1);
 }
-$activity = ['manager' => 0.20, 'developer' => 0.50, 'tester' => 0.30];       // кто сколько работает
+$activity = ['admin' => 0.3, 'librarian' => 0.7];
 $ips = [];
 foreach ($users as $i => $u) {
     $ips[$u['id']] = '10.0.1.' . (5 + $i * 6);                                  // у каждого свой рабочий адрес
@@ -59,6 +59,7 @@ function weighted(array $weights): string|int
 }
 
 // ----- какие дни и часы «популярны» -----
+date_default_timezone_set($pdo->query('SHOW TIME ZONE')->fetchColumn());
 $today = new DateTimeImmutable('today');
 $cutoff = new DateTimeImmutable(date('Y-m-d H:00:00'));              // «сейчас», округлённое до часа: в течение часа набор событий одинаков
 $dayWeights = [];
@@ -77,21 +78,17 @@ foreach ($hourWeights as $hour => $w) {
 $dayWeights[0] *= max(0.05, $passed / array_sum($hourWeights));
 
 // День «аварии»: ошибок в несколько раз больше. Берём ближайший будний день не позже недели назад (он попадёт в «последние 7 дней»)
-$incidentDay = 4;
+$incidentDay = min(4, $days - 1);
 while ((int) $today->modify("-$incidentDay days")->format('N') >= 6 && $incidentDay < $days - 1) {
     $incidentDay++;
 }
 
-$mix = [                                                                        // доли типов событий среди действий участников
-    'any'     => ['login' => 14, 'logout' => 9, 'login_failed' => 3, 'task_created' => 14, 'task_updated' => 32],
-    'manager' => ['task_deleted' => 3, 'project_created' => 1.2, 'project_updated' => 2.5, 'project_deleted' => 0.3],
+$mix = [
+    'any' => ['login' => 14, 'logout' => 9, 'login_failed' => 3, 'borrow_created' => 14, 'borrow_updated' => 32],
+    'admin' => ['borrow_deleted' => 3, 'book_created' => 2, 'book_updated' => 3, 'book_deleted' => 0.5,
+                'reader_created' => 2, 'reader_updated' => 3, 'reader_deleted' => 0.5],
 ];
-$statuses = ['new', 'in_progress', 'done'];
-$fields = ['status', 'status', 'status', 'priority', 'title', 'due_date', 'description'];
-$words = ['Сверстать', 'Проверить', 'Подключить', 'Настроить', 'Написать', 'Обновить', 'Согласовать', 'Исправить'];
-$things = ['главную страницу', 'форму заявки', 'уведомления', 'экран входа', 'отчёт', 'каталог', 'тексты', 'поиск'];
-
-// ----- генерация -----
+$books = $pdo->query('SELECT title FROM books ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
 $rows = [];
 for ($n = 0; $n < $count; $n++) {
     do {                                                                        // время не должно оказаться в будущем
@@ -106,7 +103,7 @@ for ($n = 0; $n < $count; $n++) {
         $type = 'server_error';
         $user = mt_rand(0, 9) < 8 ? $users[mt_rand(0, count($users) - 1)] : null;   // чаще ошибка случилась у вошедшего участника, иногда участник неизвестен
         $entity = [null, null];
-        $path = ['/api/tasks', '/api/reports', '/api/projects', '/api/tasks/3'][mt_rand(0, 3)];
+        $path = ['/api/borrows', '/api/readers', '/api/books', '/api/borrows/3'][mt_rand(0, 3)];
         $msg = $d === $incidentDay ? 'SQLSTATE[08006]: соединение с базой потеряно' : ['Таймаут запроса к базе', 'Недопустимые данные в отчёте', 'Redis не отвечает'][mt_rand(0, 2)];
         $description = 'Ошибка сервера: ' . $msg;
         $details += ['class' => 'RuntimeException', 'method' => 'GET', 'path' => $path, 'code' => 500];
@@ -115,8 +112,9 @@ for ($n = 0; $n < $count; $n++) {
         $role = weighted($activity);
         $candidates = array_values(array_filter($users, fn($u) => $u['role'] === $role)) ?: $users;
         $user = $candidates[mt_rand(0, count($candidates) - 1)];
-        $types = $mix['any'] + ($role === 'manager' ? $mix['manager'] : []);
-        $type = weighted($types);
+        $types = $mix['any'] + ($role === 'admin' ? $mix['admin'] : []);
+        // В один из дней возрастает число отказов при входе.
+        $type = $d === 2 && mt_rand(1, 100) <= 14 ? 'login_failed' : weighted($types);
         $ip = $ips[$user['id']];
         $entity = [null, null];
         $tid = mt_rand(1, 60);
@@ -134,34 +132,38 @@ for ($n = 0; $n < $count; $n++) {
                 $known = mt_rand(0, 9) < 7;                                     // чаще опечатываются знакомые, иногда пробуют чужие адреса
                 $description = 'Неудачная попытка входа: ' . ($known ? $user['email'] : 'admin@example.com');
                 $details += ['email' => $known ? $user['email'] : 'admin@example.com', 'reason' => $known ? 'wrong_password' : 'unknown_email'];
-                if (!$known) {
+                if ($known) {
+                    $entity = ['user', $user['id']];
+                } else {
                     $user = null;
                     $ip = '203.0.113.' . mt_rand(1, 40);
                 }
                 break;
-            case 'task_created':
-                $title = $words[mt_rand(0, 7)] . ' ' . $things[mt_rand(0, 7)];
-                $description = 'Создана задача «' . $title . '»';
-                $entity = ['task', $tid];
-                $details += ['project_id' => mt_rand(1, 3), 'title' => $title];
-                break;
-            case 'task_updated':
-                $field = $fields[mt_rand(0, count($fields) - 1)];
-                $description = "Изменена задача №$tid ($field)";
-                $entity = ['task', $tid];
-                $details += ['changed' => [$field]];
-                if ($field === 'status') {
-                    $details['status'] = [$statuses[mt_rand(0, 1)], $statuses[mt_rand(1, 2)]];
+            default:
+                [$kind, $action] = explode('_', $type);
+                $entity = [$kind, $tid];
+                $label = ['borrow' => 'Выдача', 'book' => 'Книга', 'reader' => 'Читатель'][$kind];
+                $verb = ['created' => 'создание', 'updated' => 'изменение', 'deleted' => 'удаление'][$action];
+                $description = "$label №$tid: $verb";
+                if ($kind === 'reader') {
+                    $details['card_number'] = sprintf('%03d', $tid);
+                } else {
+                    $details['title'] = $books[$tid % count($books)];
                 }
-                break;
-            case 'task_deleted':
-                $description = "Удалена задача №$tid";
-                $entity = ['task', $tid];
-                break;
-            default:                                                            // project_*
-                $pid = mt_rand(1, 3);
-                $description = ['project_created' => 'Создан проект', 'project_updated' => 'Изменён проект', 'project_deleted' => 'Удалён проект'][$type] . " №$pid";
-                $entity = ['project', $pid];
+                if ($kind === 'borrow') {
+                    $details['reader_id'] = mt_rand(1, 3);
+                }
+                if ($action === 'updated') {
+                    $field = match ($kind) {
+                        'borrow' => mt_rand(0, 3) ? 'status' : 'due_date',
+                        'book' => 'genre',
+                        'reader' => 'name',
+                    };
+                    $details['changed'] = [$field];
+                    if ($field === 'status') {
+                        $details['status'] = ['issued', 'returned'];
+                    }
+                }
         }
     }
     $rows[] = [

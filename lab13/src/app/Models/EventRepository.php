@@ -19,7 +19,7 @@ final class EventRepository
     // Каждое событие содержит имя участника (user_name; NULL, если участник неизвестен) и details в виде массива.
     public function search(array $filters, string $sort, int $limit, int $offset): array
     {
-        [$whereSql, $params] = $this->buildWhere($filters);       // условия отбора (TODO 3.2)
+        [$whereSql, $params] = $this->buildWhere($filters);       // условия отбора
         $pdo = Database::connection();
 
         $count = $pdo->prepare("SELECT COUNT(*) FROM events e $whereSql");

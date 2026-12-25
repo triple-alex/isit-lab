@@ -1,8 +1,8 @@
 <?php
 // app/Controllers/Api/EventApiController.php — просмотр журнала событий: GET /api/events (ГОТОВО: менять не нужно).
 //
-// Журнал видит только руководитель (в нём чужие действия и адреса). Параметры (все необязательные):
-//   type     тип события (login, task_updated, ...)          user_id  номер участника
+// Журнал видит только администратор (в нём чужие действия и адреса). Параметры (все необязательные):
+//   type     тип события (login, borrow_updated, ...)          user_id  номер участника
 //   from, to период, даты ГГГГ-ММ-ДД (обе границы включительно)
 //   sort     time (старые сверху) или -time (новые сверху, по умолчанию)
 //   limit    сколько записей вернуть (по умолчанию 50, не больше 500),  offset — сколько пропустить
@@ -19,9 +19,20 @@ final class EventApiController
 {
     public function index(): void
     {
-        require_role('manager');                           // другая роль: 403
+        require_role('admin');                           // другая роль: 403
 
         $errors = [];
+        foreach (['type', 'sort', 'from', 'to', 'limit', 'offset'] as $key) {
+            if (isset($_GET[$key]) && !is_string($_GET[$key])) {
+                $errors[$key] = 'Ожидается одно значение';
+            }
+        }
+        foreach (['limit', 'offset'] as $key) {
+            if (isset($_GET[$key]) && (!is_string($_GET[$key]) || !ctype_digit($_GET[$key])
+                || ($key === 'limit' && (int) $_GET[$key] === 0))) {
+                $errors[$key] = 'Неверный параметр страницы';
+            }
+        }
         $type = is_string($_GET['type'] ?? null) ? trim($_GET['type']) : '';
         if ($type !== '' && !isset(Events::TYPES[$type])) {
             $errors['type'] = 'Неизвестный тип события. Допустимые: ' . implode(', ', array_keys(Events::TYPES));
@@ -48,6 +59,9 @@ final class EventApiController
         $sort = is_string($_GET['sort'] ?? null) && $_GET['sort'] !== '' ? $_GET['sort'] : '-time';
         if (!in_array($sort, ['time', '-time'], true)) {
             $errors['sort'] = 'Сортировка: time или -time';
+        }
+        if (!empty($dates['from']) && !empty($dates['to']) && $dates['from'] > $dates['to']) {
+            $errors['to'] = 'Конец периода раньше начала';
         }
         if ($errors) {
             json_error('Ошибка проверки данных', 422, $errors);
