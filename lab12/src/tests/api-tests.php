@@ -642,16 +642,14 @@ check('0. (пример) доля ошибок по дням — число от
 // ---------------------------------------------------------------------
 section('17. Свои проверки журнала');
 // ---------------------------------------------------------------------
-// TODO 5.2  Свои проверки. Добавьте не меньше двух своих проверок журнала, например:
-//             • изменение одного поля (PATCH с одним полем) записывает в details.changed только это поле;
-//             • руководитель видит в журнале событие своего входа (GET /api/events?type=login&user_id=...);
-//             • у всех событий server_error категория system и в details есть путь запроса;
-//             • для расширения «Повышенной сложности»: новое событие вашего типа записывается и находится по фильтру.
-//           Используйте готовые инструменты: call(), check(), expectStatus(), $db (подключение к базе), $lastEvent('тип'), $countEvents('тип').
-//           Подсказка:
-//              call('PATCH', '/api/tasks/3', ['priority' => 'high'], $manager);
-//              $changed = json_decode($lastEvent('task_updated')['details_text'], true)['changed'];
-//              check('в details.changed только priority', $changed === ['priority']);
+$r = call('PATCH', '/api/tasks/3', ['priority' => 'high'], $manager);
+$changed = json_decode($lastEvent('task_updated')['details_text'] ?? '{}', true)['changed'] ?? [];
+check('изменение одного поля: в details.changed только priority', $changed === ['priority'], json_encode($changed));
+$annaId = $userId('anna@example.com');
+$r = call('GET', "/api/events?type=login&user_id=$annaId&limit=1", null, $manager);
+check('руководитель видит в журнале свой вход: имя участника в user_name', ($r['json'][0]['user_name'] ?? '') === 'Анна Петрова');
+$r = call('GET', '/api/events?type=server_error&limit=500', null, $manager);
+check('у всех ошибок сервера категория system, а в details есть путь запроса', rows($r) !== [] && count(array_filter(rows($r), fn($x) => $x['category'] !== 'system' || !isset($x['details']['path']))) === 0);
 
 // ---------------------------------------------------------------------
 echo "\nИтого: $passed прошло, $failed не прошло\n";
