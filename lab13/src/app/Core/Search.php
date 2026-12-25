@@ -93,40 +93,29 @@ final class Search
     // Возвращает массив, который отправляется в OpenSearch при создании индекса.
     public static function mapping(): array
     {
-        // TODO 2.1  Структура индекса (mapping). OpenSearch сам умеет угадывать типы полей, но для хорошего поиска нужно задать их явно.
-        //           Верните массив из двух частей: 'settings' и 'mappings' => ['properties' => [...]].
-        //             settings:  'number_of_shards' => 1, 'number_of_replicas' => 0   (узел один, копии не нужны);
-        //             поля (properties):
-        //               id            integer
-        //               title         text с анализатором russian; ещё подполе 'raw' типа keyword (строка целиком, для сортировки)
-        //               description   text с анализатором russian
-        //               project_title text с анализатором russian   (по названию проекта тоже можно искать)
-        //               project_id    integer
-        //               status        keyword                       (значение целиком: по нему фильтруют, а не ищут)
-        //               priority      keyword
-        //               due_date      date с форматом yyyy-MM-dd
-        //               created_at    date
-        //           Тип text — для полей, по которым ищут слова; keyword — для значений, которые сравнивают целиком (статус, приоритет).
-        //           Анализатор russian приводит слова к основе: «форма», «формы», «формой» превращаются в «форм», и поиск находит их все.
-        //           Подсказка:
-        //              return [
-        //                  'settings' => ['number_of_shards' => 1, 'number_of_replicas' => 0],
-        //                  'mappings' => ['properties' => [
-        //                      'id'     => ['type' => 'integer'],
-        //                      'title'  => ['type' => 'text', 'analyzer' => 'russian', 'fields' => ['raw' => ['type' => 'keyword', 'ignore_above' => 256]]],
-        //                      'description'   => ['type' => 'text', 'analyzer' => 'russian'],
-        //                      'project_title' => ['type' => 'text', 'analyzer' => 'russian'],
-        //                      'project_id'    => ['type' => 'integer'],
-        //                      'status'        => ['type' => 'keyword'],
-        //                      'priority'      => ['type' => 'keyword'],
-        //                      'due_date'      => ['type' => 'date', 'format' => 'yyyy-MM-dd'],
-        //                      'created_at'    => ['type' => 'date'],
-        //                  ]],
-        //              ];
-        //           ✔ Проверка: php bin/reindex.php создаёт индекс и перекладывает в него задачи (нужно ещё задание 2.2, bulk), затем
-        //             curl "http://localhost:9200/tasks/_mapping?pretty": виден ваш mapping. Проверка анализатора:
-        //             curl -s -X POST "http://localhost:9200/tasks/_analyze" -H "Content-Type: application/json" -d '{"analyzer":"russian","text":"формы"}'
-        throw new \RuntimeException('Структура индекса не описана (TODO 2.1)', 501);
+        return [
+            'settings' => [
+                'number_of_shards'   => 1,                     // один узел и мало данных: одного «осколка» хватает
+                'number_of_replicas' => 0,                     // копий на других узлах нет (узел один)
+            ],
+            'mappings' => [
+                'properties' => [
+                    'id'            => ['type' => 'integer'],  // номер задачи (по нему упорядочиваем результаты с одинаковой релевантностью)
+                    'title'         => [
+                        'type'     => 'text',                  // text: текст разбирается на слова и ищется по словам
+                        'analyzer' => 'russian',               // анализатор russian: приводит слова к основе («формы» → «форм») и отбрасывает «и», «в», «на»
+                        'fields'   => ['raw' => ['type' => 'keyword', 'ignore_above' => 256]],   // title.raw: строка целиком (для сортировки)
+                    ],
+                    'description'   => ['type' => 'text', 'analyzer' => 'russian'],
+                    'project_title' => ['type' => 'text', 'analyzer' => 'russian'],     // название проекта: задачу можно найти по проекту
+                    'project_id'    => ['type' => 'integer'],  // фильтр: число
+                    'status'        => ['type' => 'keyword'],  // keyword: значение целиком, без разбора на слова (фильтры, группировки)
+                    'priority'      => ['type' => 'keyword'],
+                    'due_date'      => ['type' => 'date', 'format' => 'yyyy-MM-dd'],
+                    'created_at'    => ['type' => 'date'],
+                ],
+            ],
+        ];
     }
 
     // Создаёт новый пустой индекс с нашей структурой (ГОТОВО).
@@ -142,29 +131,23 @@ final class Search
     //   $docs  — список документов, $index — имя индекса (или псевдонима), куда кладём.
     public static function bulk(array $docs, string $index): void
     {
-        // TODO 2.2  Пакетная загрузка (_bulk). Тело запроса — не один JSON, а строки (формат NDJSON): на каждый документ две строки,
-        //           в конце обязательно перевод строки:
-        //              {"index": {"_id": 5}}                       ← что сделать и с каким номером
-        //              {"id": 5, "title": "...", ...}              ← сам документ
-        //           Метод должен:
-        //             1) собрать массив строк $lines: для каждого документа json_encode(['index' => ['_id' => $doc['id']]]) и
-        //                json_encode($doc, JSON_UNESCAPED_UNICODE);
-        //             2) отправить POST /<индекс>/_bulk, тело implode("\n", $lines) . "\n" (строка: request() отправит её как NDJSON);
-        //                если индекс — это псевдоним (self::alias()), добавьте параметр 'require_alias' => 'true' (как в 3.1);
-        //             3) успех: код 200 и в ответе 'errors' === false. Если errors = true, часть документов не принята: найдите в
-        //                $r['json']['items'] первую запись с ошибкой ($item['index']['error']['reason']) и бросьте исключение (502).
-        //           Подсказка:
-        //              $lines = [];
-        //              foreach ($docs as $doc) {
-        //                  $lines[] = json_encode(['index' => ['_id' => $doc['id']]]);
-        //                  $lines[] = json_encode($doc, JSON_UNESCAPED_UNICODE);
-        //              }
-        //              $params = $index === self::alias() ? ['require_alias' => 'true'] : [];
-        //              $r = self::request('POST', '/' . $index . '/_bulk', implode("\n", $lines) . "\n", $params);
-        //              if ($r['status'] !== 200 || !empty($r['json']['errors'])) { throw new \RuntimeException(..., 502); }
-        //           ✔ Проверка: php bin/reindex.php — «проиндексировано задач: 7» (нужны задания 1.1, 2.1 и это);
-        //             curl "http://localhost:9200/tasks/_count?pretty" — "count": 7.
-        throw new \RuntimeException('Пакетная загрузка не написана (TODO 2.2)', 501);
+        $lines = [];
+        foreach ($docs as $doc) {
+            $lines[] = json_encode(['index' => ['_id' => $doc['id']]]);                 // строка 1: что делаем и с каким номером
+            $lines[] = json_encode($doc, JSON_UNESCAPED_UNICODE);                       // строка 2: сам документ
+        }
+        $params = $index === self::alias() ? ['require_alias' => 'true'] : [];
+        $r = self::request('POST', '/' . $index . '/_bulk', implode("\n", $lines) . "\n", $params);   // формат NDJSON: каждая строка — отдельный JSON, в конце перевод строки
+        if ($r['status'] !== 200 || !empty($r['json']['errors'])) {                      // errors = true: часть документов не принята
+            $reason = 'код ' . $r['status'];
+            foreach ($r['json']['items'] ?? [] as $item) {
+                if (isset($item['index']['error'])) {
+                    $reason = $item['index']['error']['reason'] ?? $reason;
+                    break;
+                }
+            }
+            throw new \RuntimeException('Пакетная загрузка не удалась: ' . $reason, 502);
+        }
     }
 
     // Полная переиндексация (ГОТОВО): строит НОВЫЙ индекс из PostgreSQL и переключает на него псевдоним, старый удаляет.
