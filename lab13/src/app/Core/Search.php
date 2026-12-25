@@ -280,29 +280,49 @@ final class Search
     //   $q — слова для поиска;  $status, $projectId — необязательные фильтры;  $limit, $offset — страница результатов.
     public static function search(string $q, string $status = '', ?int $projectId = null, int $limit = 10, int $offset = 0): array
     {
-        // TODO 4.1  Запрос поиска. Запрос к OpenSearch — это JSON, который описывает, что искать. Метод собирает его, отправляет
-        //           POST /tasks/_search и возвращает результат в нужном виде.
-        //             1) фильтры ($filter — массив): если $status не пуст, добавьте ['term' => ['status' => $status]];
-        //                если $projectId не null, добавьте ['term' => ['project_id' => $projectId]];
-        //             2) тело запроса:
-        //                'from' => $offset, 'size' => $limit, 'track_total_hits' => true (точное число найденных),
-        //                'query' => ['bool' => ['must' => [[ 'multi_match' => [
-        //                       'query' => $q,
-        //                       'fields' => ['title^3', 'project_title^2', 'description'],    // ^3: совпадение в названии втрое важнее
-        //                       'fuzziness' => 'AUTO' ]]],                                      // прощать опечатки
-        //                   'filter' => $filter]],
-        //                'sort' => [['_score' => 'desc'], ['id' => 'asc']]   // сначала самые релевантные; при равенстве — по номеру
-        //             3) подсветка найденных слов: 'highlight' => ['encoder' => 'html', 'pre_tags' => ['<mark>'], 'post_tags' => ['</mark>'],
-        //                'fields' => ['title' => ['number_of_fragments' => 0], 'project_title' => ['number_of_fragments' => 0],
-        //                             'description' => ['number_of_fragments' => 1, 'fragment_size' => 150]]]
-        //                ('encoder' => 'html' экранирует HTML в тексте: иначе название «<script>...» попало бы на страницу как код);
-        //             4) $r = self::request('POST', '/' . self::alias() . '/_search', $body); код не 200 — исключение (502);
-        //             5) верните ['total' => (int) $r['json']['hits']['total']['value'], 'took' => (int) $r['json']['took'],
-        //                'results' => array_map([self::class, 'formatHit'], $r['json']['hits']['hits'])]  (formatHit готов).
-        //           Подсказка: тело запроса можно собрать целиком и вывести print_r(json_encode($body, JSON_PRETTY_PRINT)): так видно, что уходит в OpenSearch.
-        //           ✔ Проверка: php bin/search-demo.php "форма" — найдена задача «Подключить форму обратной связи» (слово «форму» тоже найдено:
-        //             анализатор russian приводит слова к основе), слова выделены <mark>; php bin/search-demo.php "форсма" — найдена та же задача (опечатка).
-        throw new \RuntimeException('Запрос поиска не написан (TODO 4.1)', 501);
+        $filter = [];                                                  // фильтры не влияют на релевантность: они только отсеивают
+        if ($status !== '') {
+            $filter[] = ['term' => ['status' => $status]];
+        }
+        if ($projectId !== null) {
+            $filter[] = ['term' => ['project_id' => $projectId]];
+        }
+
+        $body = [
+            'from'             => $offset,
+            'size'             => $limit,
+            'track_total_hits' => true,                                // считать точное число найденных (по умолчанию считает до 10 000)
+            'query' => ['bool' => [
+                'must' => [[
+                    'multi_match' => [                                 // искать запрос сразу в нескольких полях
+                        'query'     => $q,
+                        'fields'    => ['title^3', 'project_title^2', 'description'],   // ^3 — совпадение в названии втрое важнее, чем в описании
+                        'fuzziness' => 'AUTO',                         // прощать опечатки: «форсма» найдёт «форма»
+                    ],
+                ]],
+                'filter' => $filter,
+            ]],
+            'sort' => [['_score' => 'desc'], ['id' => 'asc']],         // сначала самые релевантные; при равенстве — по номеру
+            'highlight' => [                                           // подсветка: найденные слова оборачиваются в <mark>
+                'encoder'   => 'html',                                 // экранировать HTML в тексте: иначе название «<script>...» попало бы на страницу как код
+                'pre_tags'  => ['<mark>'],
+                'post_tags' => ['</mark>'],
+                'fields'    => [
+                    'title'         => ['number_of_fragments' => 0],   // название показываем целиком
+                    'project_title' => ['number_of_fragments' => 0],
+                    'description'   => ['number_of_fragments' => 1, 'fragment_size' => 150],   // из описания — один подходящий кусок
+                ],
+            ],
+        ];
+        $r = self::request('POST', '/' . self::alias() . '/_search', $body);
+        if ($r['status'] !== 200) {
+            throw new \RuntimeException('Поиск вернул ошибку: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        }
+        return [
+            'total'   => (int) $r['json']['hits']['total']['value'],
+            'took'    => (int) $r['json']['took'],
+            'results' => array_map([self::class, 'formatHit'], $r['json']['hits']['hits']),
+        ];
     }
 
     // Один найденный документ в виде, удобном клиенту (ГОТОВО): поля задачи, оценка релевантности и подсвеченные фрагменты.

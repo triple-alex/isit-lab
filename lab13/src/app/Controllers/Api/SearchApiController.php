@@ -34,35 +34,26 @@ final class SearchApiController
             json_error('Ошибка проверки данных', 422, ['status' => 'Статус: new, in_progress или done']);
         }
 
-        // TODO 4.2  Обработчик поиска. Параметры запроса уже разобраны (переменные $q, $status, $projectId, $limit, $offset).
-        //           Нужно проверить запрос, выполнить поиск и подготовить ответ:
-        //             1) если $q пуст — ответ 422: json_error('Ошибка проверки данных', 422, ['q' => 'Введите поисковый запрос']);
-        //             2) $started = microtime(true); $found = $this->find($q, $status, $projectId, $limit, $offset);  (метод find() ниже,
-        //                он вернёт ['engine' => 'opensearch', 'total' => число, 'results' => список]); время в миллисекундах:
-        //                $ms = (int) round((microtime(true) - $started) * 1000);
-        //             3) соберите ответ $payload: 'query' => $q, 'engine' => $found['engine'], 'total' => $found['total'], 'took_ms' => $ms,
-        //                'message' => понятное сообщение, если ничего не найдено ($found['total'] === 0), иначе null, 'results' => $found['results'].
-        //                Пустой результат — это не ошибка: код остаётся 200, но пользователю нужно понятное сообщение, а не пустой экран.
-        //           (Отправка ответа и запись в журнал ниже уже готовы или будут в задании 4.4.)
-        //           Подсказка:
-        //              if ($q === '') { json_error('Ошибка проверки данных', 422, ['q' => 'Введите поисковый запрос']); }
-        //              $started = microtime(true);
-        //              $found = $this->find($q, $status, $projectId, $limit, $offset);
-        //              $ms = (int) round((microtime(true) - $started) * 1000);
-        //              $payload = ['query' => $q, 'engine' => $found['engine'], 'total' => $found['total'], 'took_ms' => $ms,
-        //                  'message' => $found['total'] === 0 ? 'По запросу «' . $q . '» ничего не найдено...' : null, 'results' => $found['results']];
-        //           ✔ Проверка: GET /api/search без q → 422; GET /api/search?q=форма → 200, results не пуст; GET /api/search?q=абракадабра → 200,
-        //             results пуст, message объясняет почему.
-        json_error('Поиск не написан (TODO 4.2)', 501);
+        if ($q === '') {
+            json_error('Ошибка проверки данных', 422, ['q' => 'Введите поисковый запрос']);
+        }
 
-        // TODO 4.4  Журнал поиска. Каждый поисковый запрос — это событие (лабораторная работа №12): по нему потом считают, что ищут
-        //           чаще всего и что не находят (в лабораторной работе №14 это попадёт в аналитику). Запишите событие типа 'search':
-        //              Events::log('search', 'Поиск: «' . mb_substr($q, 0, 100) . '» (найдено: ' . $found['total'] . ')', [
-        //                  'details' => ['q' => mb_substr($q, 0, 200), 'found' => $found['total'], 'took_ms' => $ms, 'engine' => $found['engine']],
-        //              ]);
-        //           (длинный запрос обрезается: в журнал не должен попасть мегабайт текста). Запросы пользователей могут содержать личные
-        //           данные: журнал читает руководитель, поэтому не записывайте лишнего.
-        //           ✔ Проверка: после нескольких поисков GET /api/events?type=search под Анной показывает ваши запросы и число найденного.
+        $started = microtime(true);
+        $found = $this->find($q, $status, $projectId, $limit, $offset);   // ['engine' => ..., 'total' => ..., 'results' => [...]]
+        $ms = (int) round((microtime(true) - $started) * 1000);
+
+        $payload = [
+            'query'   => $q,
+            'engine'  => $found['engine'],
+            'total'   => $found['total'],
+            'took_ms' => $ms,
+            'message' => $found['total'] === 0 ? 'По запросу «' . $q . '» ничего не найдено. Попробуйте другие слова или уберите фильтры.' : null,
+            'results' => $found['results'],
+        ];
+
+        Events::log('search', 'Поиск: «' . mb_substr($q, 0, 100) . '» (найдено: ' . $found['total'] . ')', [
+            'details' => ['q' => mb_substr($q, 0, 200), 'found' => $found['total'], 'took_ms' => $ms, 'engine' => $found['engine'], 'status' => $status, 'project_id' => $projectId],
+        ]);
 
         header('X-Total-Count: ' . $payload['total']);                     // всего найдено (ГОТОВО)
         header('X-Search-Engine: ' . $payload['engine']);                  // кто искал: opensearch или postgres
@@ -72,21 +63,19 @@ final class SearchApiController
     // Выполняет поиск и возвращает ['engine' => 'opensearch'|'postgres', 'total' => ..., 'results' => [...]].
     private function find(string $q, string $status, ?int $projectId, int $limit, int $offset): array
     {
-        // TODO 4.3  Запасной вариант. Поиск — удобство, а не основа системы: если OpenSearch недоступен (код исключения 503 из
-        //           Search::request), пользователь не должен остаться без поиска. Тогда ищем в PostgreSQL: метод findInPostgres() готов.
-        //             1) если в config('search')['enabled'] включён поиск, попробуйте
-        //                return ['engine' => 'opensearch'] + Search::search($q, $status, $projectId, $limit, $offset);  в блоке try;
-        //             2) поймайте \RuntimeException: если код не 503 — бросьте исключение дальше (throw $e: это ошибка, а не «нет связи»);
-        //                если 503 — запишите причину в журнал ошибок PHP (error_log) и перейдите к запасному варианту;
-        //             3) в конце верните $this->findInPostgres(...): в ответе будет engine = 'postgres'.
-        //           Для проверки запасного варианта есть режим сравнения: заголовок запроса «X-Search-Mode: postgres» (работает при
-        //           debug = true) сразу включает поиск через PostgreSQL:
-        //              $forced = config('debug') && ($_SERVER['HTTP_X_SEARCH_MODE'] ?? '') === 'postgres';
-        //              if (!$forced && config('search')['enabled']) { try { ... } catch (\RuntimeException $e) { ... } }
-        //           ✔ Проверка: curl -si "http://localhost:8000/api/search?q=форм" -H "X-Search-Mode: postgres" -H "Authorization: ..." —
-        //             заголовок X-Search-Engine: postgres; остановите OpenSearch (docker compose stop opensearch): поиск продолжает отвечать
-        //             через PostgreSQL, после docker compose start opensearch снова engine = opensearch.
-        return ['engine' => 'opensearch'] + Search::search($q, $status, $projectId, $limit, $offset);   // пока без запасного варианта: при недоступности OpenSearch будет ответ 503
+        // Режим сравнения: заголовок «X-Search-Mode: postgres» (при debug = true) принудительно включает поиск через PostgreSQL.
+        $forced = config('debug') && ($_SERVER['HTTP_X_SEARCH_MODE'] ?? '') === 'postgres';
+        if (!$forced && config('search')['enabled']) {
+            try {
+                return ['engine' => 'opensearch'] + Search::search($q, $status, $projectId, $limit, $offset);
+            } catch (\RuntimeException $e) {
+                if ($e->getCode() !== 503) {
+                    throw $e;                                              // это ошибка запроса или кода, а не «нет связи»: прятать её нельзя
+                }
+                error_log('Поиск: OpenSearch недоступен, ищу в PostgreSQL: ' . $e->getMessage());
+            }
+        }
+        return $this->findInPostgres($q, $status, $projectId, $limit, $offset);   // запасной вариант: поиск продолжает работать
     }
 
     // Запасной поиск в PostgreSQL (ГОТОВО): только по названию задачи (ILIKE), без основ слов, опечаток и подсветки.
