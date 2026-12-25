@@ -62,16 +62,11 @@ final class TaskApiController
         }
 
         $task = $this->tasks->add($this->clean($data));
-        // TODO 2.2  События задач. Запишите событие после успешной операции (не раньше: неудавшееся действие событием не является).
-        //           Здесь, после создания:
-        //              Events::log('task_created', 'Создана задача «' . $task['title'] . '»', [
-        //                  'entity_type' => 'task',
-        //                  'entity_id'   => $task['id'],
-        //                  'details'     => ['project_id' => $task['project_id'], 'title' => $task['title']],
-        //              ]);
-        //           Участника указывать не нужно: Events::log сам возьмёт вошедшего по токену запроса.
-        //           Такие же вызовы нужны в методах update (task_updated) и destroy (task_deleted), см. TODO 2.2 ниже.
-        //           ✔ Проверка: создайте задачу, php bin/events-tail.php --type=task_created: событие с номером задачи и именем автора.
+        Events::log('task_created', 'Создана задача «' . $task['title'] . '»', [
+            'entity_type' => 'task',
+            'entity_id'   => $task['id'],
+            'details'     => ['project_id' => $task['project_id'], 'title' => $task['title']],
+        ]);
         header('Location: /api/tasks/' . $task['id']);
         json_response($task, 201);
     }
@@ -107,18 +102,17 @@ final class TaskApiController
             }
         }
 
-        // TODO 2.2  (продолжение)  После изменения задачи (перед json_response) запишите task_updated. В details полезно положить,
-        //           какие поля изменились: сравните старую запись $task с новой $updated по полям project_id, title, description, status, priority, due_date.
-        //              $changed = [];
-        //              foreach (['project_id', 'title', 'description', 'status', 'priority', 'due_date'] as $field) {
-        //                  if (($task[$field] ?? null) != ($updated[$field] ?? null)) { $changed[] = $field; }
-        //              }
-        //              Events::log('task_updated', 'Изменена задача №' . $updated['id'], [
-        //                  'entity_type' => 'task',
-        //                  'entity_id'   => $updated['id'],
-        //                  'details'     => ['changed' => $changed],
-        //              ]);
-        //           ✔ Проверка: PATCH /api/tasks/2 {"status": "done"}, затем php bin/events-tail.php --type=task_updated: в details changed = ["status"].
+        $changed = [];                                                            // какие поля изменились
+        foreach (['project_id', 'title', 'description', 'status', 'priority', 'due_date'] as $field) {
+            if (($task[$field] ?? null) != ($updated[$field] ?? null)) {
+                $changed[] = $field;
+            }
+        }
+        Events::log('task_updated', 'Изменена задача №' . $updated['id'] . ' (' . ($changed ? implode(', ', $changed) : 'без изменений') . ')', [
+            'entity_type' => 'task',
+            'entity_id'   => $updated['id'],
+            'details'     => ['changed' => $changed, 'status' => [$task['status'], $updated['status']]],
+        ]);
 
         json_response($updated);
     }
@@ -131,14 +125,11 @@ final class TaskApiController
         if (!$this->tasks->delete((int) $id)) {
             json_error('Задача не найдена', 404);
         }
-        // TODO 2.2  (продолжение)  После удаления запишите task_deleted. После DELETE запись из базы уже исчезла, поэтому название
-        //           нужно взять заранее: в начале метода уже есть $task = $this->tasks->find((int) $id).
-        //              Events::log('task_deleted', 'Удалена задача №' . (int) $id, [
-        //                  'entity_type' => 'task',
-        //                  'entity_id'   => (int) $id,
-        //                  'details'     => ['title' => $task['title'] ?? null],
-        //              ]);
-        //           ✔ Проверка: удалите задачу (204), php bin/events-tail.php --type=task_deleted: событие с названием удалённой задачи.
+        Events::log('task_deleted', 'Удалена задача №' . (int) $id . ($task ? ' «' . $task['title'] . '»' : ''), [
+            'entity_type' => 'task',
+            'entity_id'   => (int) $id,
+            'details'     => ['title' => $task['title'] ?? null],
+        ]);
         no_content();
     }
 

@@ -35,18 +35,15 @@ try {
     }
     $router->dispatch($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI']);
 } catch (Throwable $e) {
-    // TODO 2.4  Ошибки сервера. Если в обработчике запроса произошло исключение (не 4xx из-за неверных данных, а настоящий сбой),
-    //           его нужно записать в журнал как событие server_error ДО того, как клиенту уйдёт ответ 500. Участника указывать не нужно.
-    //           В details положите класс исключения, файл и строку, метод и путь запроса (только путь, без строки запроса: в ней бывают чужие данные):
-    //              App\Core\Events::log('server_error', 'Ошибка сервера: ' . $e->getMessage(), [
-    //                  'details' => [
-    //                      'class'  => get_class($e),
-    //                      'file'   => basename($e->getFile()) . ':' . $e->getLine(),
-    //                      'method' => $_SERVER['REQUEST_METHOD'],
-    //                      'path'   => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),
-    //                  ],
-    //              ]);
-    //           ✔ Проверка: GET /api/debug/error (под любым участником) отвечает 500, а php bin/events-tail.php --category=system показывает событие server_error.
+    App\Core\Events::log('server_error', 'Ошибка сервера: ' . $e->getMessage(), [
+        'details' => [
+            'class'  => get_class($e),
+            'file'   => basename($e->getFile()) . ':' . $e->getLine(),
+            'method' => $_SERVER['REQUEST_METHOD'],
+            'path'   => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),       // только путь: в строке запроса могут быть чужие данные
+            'code'   => $e->getCode() === 503 ? 503 : 500,
+        ],
+    ]);
     if (is_api_request()) {
         if ($e->getCode() === 503) {                       // база данных недоступна (см. Database::connection)
             json_error($e->getMessage(), 503);

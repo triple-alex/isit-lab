@@ -38,29 +38,22 @@ final class AuthController
         // Одно и то же сообщение для «нет такого email» и «неверный пароль»: так нельзя узнать, какие адреса зарегистрированы
         $user = $this->users->findByEmail(trim($data['email']));
         if ($user === null || !password_verify($data['password'], $user['password_hash'])) {
-            // TODO 2.1  Неудачный вход. Много неудачных входов подряд — признак подбора пароля, поэтому их нужно видеть в журнале.
-            //           Перед json_error запишите событие login_failed. Кто пытался — неизвестно наверняка, поэтому user_id берём,
-            //           только если участник с таким email есть ($user['id'] ?? null). В details положите email и причину, а ПАРОЛЬ — никогда:
-            //              Events::log('login_failed', 'Неудачная попытка входа: ' . trim($data['email']), [
-            //                  'user_id'     => $user['id'] ?? null,
-            //                  'entity_type' => 'user',
-            //                  'entity_id'   => $user['id'] ?? null,
-            //                  'details'     => ['email' => trim($data['email']), 'reason' => $user === null ? 'unknown_email' : 'wrong_password'],
-            //              ]);
-            //           ✔ Проверка: войдите с неверным паролем (ответ 401), затем php bin/events-tail.php --type=login_failed: событие есть, пароля в нём нет.
+            Events::log('login_failed', 'Неудачная попытка входа: ' . trim($data['email']), [
+                'user_id'     => $user['id'] ?? null,                            // известен, только если такой email есть
+                'entity_type' => 'user',
+                'entity_id'   => $user['id'] ?? null,
+                'details'     => ['email' => trim($data['email']), 'reason' => $user === null ? 'unknown_email' : 'wrong_password'],   // пароль в журнал не пишем!
+            ]);
             json_error('Неверный email или пароль', 401);
         }
 
         $session = Auth::issueToken($user['id']);
-        // TODO 2.1  (продолжение)  Успешный вход. После выдачи токена запишите событие login. Токена в запросе ещё нет
-        //           (его только что выдали), поэтому участника нужно передать явно: 'user_id' => $user['id'].
-        //              Events::log('login', 'Вход в систему: ' . $user['name'], [
-        //                  'user_id'     => $user['id'],
-        //                  'entity_type' => 'user',
-        //                  'entity_id'   => $user['id'],
-        //                  'details'     => ['email' => $user['email'], 'role' => $user['role']],
-        //              ]);
-        //           ✔ Проверка: войдите (200), php bin/events-tail.php --type=login: событие с вашим именем. Токен ('token') в details класть нельзя.
+        Events::log('login', 'Вход в систему: ' . $user['name'], [
+            'user_id'     => $user['id'],                                        // токена в запросе ещё нет, поэтому участника передаём сами
+            'entity_type' => 'user',
+            'entity_id'   => $user['id'],
+            'details'     => ['email' => $user['email'], 'role' => $user['role']],
+        ]);
         json_response([
             'token'      => $session['token'],
             'expires_at' => $session['expires_at'],
@@ -79,13 +72,10 @@ final class AuthController
     {
         $token = bearer_token();
         if ($token !== null) {
-            // TODO 2.1  (продолжение)  Выход. Участника определяют по токену, а после Auth::revoke токен уже недействителен,
-            //           поэтому событие записывается ДО отзыва токена:
-            //              $user = current_user();
-            //              if ($user !== null) {
-            //                  Events::log('logout', 'Выход из системы: ' . $user['name'], ['user_id' => $user['id'], 'entity_type' => 'user', 'entity_id' => $user['id']]);
-            //              }
-            //           ✔ Проверка: POST /api/auth/logout (204), php bin/events-tail.php --type=logout: событие есть.
+            $user = current_user();                                              // кто выходит: определить нужно ДО отзыва токена
+            if ($user !== null) {
+                Events::log('logout', 'Выход из системы: ' . $user['name'], ['user_id' => $user['id'], 'entity_type' => 'user', 'entity_id' => $user['id']]);
+            }
             Auth::revoke($token);
         }
         no_content();

@@ -58,14 +58,7 @@ final class ProjectApiController
         }
 
         $project = $this->projects->add($this->clean($data));
-        // TODO 2.3  События проектов. Так же, как для задач (TODO 2.2), но тип — project_created, project_updated, project_deleted,
-        //           entity_type — 'project'. Три места: после создания (здесь), после изменения (метод update) и после удаления (метод destroy).
-        //              Events::log('project_created', 'Создан проект «' . $project['title'] . '»', [
-        //                  'entity_type' => 'project',
-        //                  'entity_id'   => $project['id'],
-        //                  'details'     => ['title' => $project['title']],
-        //              ]);
-        //           ✔ Проверка: создайте, измените и удалите проект (под Анной), php bin/events-tail.php --category=data: три события проекта.
+        Events::log('project_created', 'Создан проект «' . $project['title'] . '»', ['entity_type' => 'project', 'entity_id' => $project['id'], 'details' => ['title' => $project['title']]]);
         header('Location: /api/projects/' . $project['id']);
         json_response($project, 201);
     }
@@ -86,8 +79,7 @@ final class ProjectApiController
         }
 
         $updated = $this->projects->update($project['id'], $this->clean($data));
-        // TODO 2.3  (продолжение)  Изменение проекта: результат update уже в переменной $updated; запишите project_updated.
-        //              Events::log('project_updated', 'Изменён проект №' . $updated['id'], ['entity_type' => 'project', 'entity_id' => $updated['id'], 'details' => ['title' => $updated['title']]]);
+        Events::log('project_updated', 'Изменён проект №' . $updated['id'], ['entity_type' => 'project', 'entity_id' => $updated['id'], 'details' => ['title' => $updated['title']]]);
         json_response($updated);
     }
 
@@ -104,8 +96,7 @@ final class ProjectApiController
         }
         $project = $this->projects->find((int) $id);       // название нужно для журнала: после удаления его уже не найти
         $this->projects->delete((int) $id);
-        // TODO 2.3  (продолжение)  Удаление проекта: после delete запишите project_deleted (название взято заранее в $project).
-        //              Events::log('project_deleted', 'Удалён проект №' . (int) $id, ['entity_type' => 'project', 'entity_id' => (int) $id, 'details' => ['title' => $project['title']]]);
+        Events::log('project_deleted', 'Удалён проект №' . (int) $id . ' «' . $project['title'] . '»', ['entity_type' => 'project', 'entity_id' => (int) $id, 'details' => ['title' => $project['title']]]);
         no_content();
     }
 
