@@ -57,6 +57,27 @@
       <button type="submit" class="primary">Оформить выдачу</button>
     </form>
 
+    <form id="fts" class="card">
+      <h2>Полнотекстовый поиск по выдачам</h2>
+      <div class="fts-fields">
+        <input id="fts-query" type="search" aria-label="Поисковый запрос" placeholder="Название, автор или жанр" required>
+        <select id="fts-reader" aria-label="Читатель"></select>
+        <select id="fts-status" aria-label="Состояние для поиска">
+          <option value="">Все состояния</option>
+          <option value="issued">На руках</option>
+          <option value="overdue">Просрочена</option>
+          <option value="returned">Возвращена</option>
+        </select>
+        <button class="primary">Найти</button>
+      </div>
+      <div id="fts-info" role="status"></div>
+      <div id="fts-results"></div>
+      <div id="fts-pages" hidden>
+        <button type="button" id="fts-prev">Назад</button>
+        <button type="button" id="fts-next">Далее</button>
+      </div>
+    </form>
+
     <h2>Список выдач</h2>
     <div class="toolbar">
       <select id="status-filter" aria-label="Состояние выдачи">
@@ -92,6 +113,7 @@
 
   <script src="js/config.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/search.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

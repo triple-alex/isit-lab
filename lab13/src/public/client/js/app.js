@@ -164,6 +164,7 @@ async function refreshList(message) {
 }
 
 function showLogin(message = '') {
+  clearSearch();
   localStorage.removeItem('token');
   user = null;
   lastRequest++;
@@ -184,6 +185,8 @@ function showLogin(message = '') {
 
 async function openLibrary(profile) {
   const [books, readers] = await Promise.all([request('/books'), request('/readers')]);
+  searchReader.replaceChildren(new Option('Все читатели', ''));
+  for (const reader of readers) searchReader.add(new Option(reader.name, reader.id));
   user = profile;
   const role = user.role === 'admin' ? 'Администратор' : 'Библиотекарь';
   document.getElementById('user-name').textContent = user.name + ' · ' + role;
