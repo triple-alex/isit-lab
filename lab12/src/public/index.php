@@ -13,6 +13,7 @@ require APP_PATH . '/helpers.php';
 // CORS: для клиента с другого адреса. Браузер перед «сложным» запросом присылает пробный запрос OPTIONS (preflight)
 // и спрашивает, можно ли; отвечаем 204 с разрешающими заголовками (ГОТОВО).
 if (is_api_request()) {
+    header('X-Request-Id: ' . App\Core\Events::requestId());
     send_cors_headers();
     if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
         no_content();
@@ -20,9 +21,6 @@ if (is_api_request()) {
 }
 
 // Номер запроса: клиент получает его в заголовке X-Request-Id, а события журнала хранят тот же номер (ГОТОВО).
-if (is_api_request()) {
-    header('X-Request-Id: ' . App\Core\Events::requestId());
-}
 
 $router = new App\Core\Router();
 require BASE_PATH . '/routes/web.php';
@@ -35,7 +33,7 @@ try {
     }
     $router->dispatch($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI']);
 } catch (Throwable $e) {
-    App\Core\Events::log('server_error', 'Ошибка сервера: ' . $e->getMessage(), [
+    App\Core\Events::log('server_error', 'Ошибка сервера', [
         'details' => [
             'class'  => get_class($e),
             'file'   => basename($e->getFile()) . ':' . $e->getLine(),

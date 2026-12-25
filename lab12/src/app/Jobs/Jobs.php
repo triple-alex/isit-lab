@@ -16,7 +16,7 @@ final class Jobs
     public static function handlers(): array
     {
         return [
-            'notification' => NotificationJob::class,   // уведомление о смене статуса задачи
+            'notification' => NotificationJob::class,   // уведомление о смене состояния выдачи
             'report'       => ReportJob::class,         // построение отчёта (CSV-файл)
             'demo'         => DemoJob::class,           // учебная задача для экспериментов (bin/queue-demo.php)
         ];
@@ -55,7 +55,7 @@ final class Jobs
         $sync = config('queue')['mode'] === 'sync'
             || (config('debug') && ($_SERVER['HTTP_X_QUEUE_MODE'] ?? '') === 'sync');
         if ($sync) {
-            self::run(['id' => 'sync', 'type' => $type, 'payload' => $payload, 'attempts' => 0]);
+            self::run(['id' => 'sync-' . bin2hex(random_bytes(8)), 'type' => $type, 'payload' => $payload, 'attempts' => 0]);
             return 'sync';
         }
         try {

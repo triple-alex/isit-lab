@@ -1,41 +1,33 @@
 <?php
-// tests/api-tests.php — автоматические тесты API (комплексная проверка серверной части: вход, права, кеш в Redis, очередь и воркер, журнал событий).
+// tests/api-tests.php — автоматические тесты API (комплексная проверка серверной части).
 //
 // Запуск (сервер должен быть запущен: php -S 127.0.0.1:8012 -t public):
 //     php tests/api-tests.php
 //     php tests/api-tests.php http://127.0.0.1:8012     # другой адрес сервера
-//     php tests/api-tests.php --skip-reports            # пропустить раздел 12 (отчёт), если вы выбрали для второй операции не отчёт
-// Тесты сами запускают воркер (bin/worker.php --until-empty) и сами очищают очередь, поэтому отдельный воркер на время тестов
-// лучше остановить: иначе он заберёт задачи раньше теста.
 //
 // Тест — это запрос и проверка ответа. Каждая проверка печатает PASS (прошла) или FAIL (не прошла) и пояснение.
-// В начале база данных возвращается к исходному состоянию (bin/reset-db.php: заодно очищается кеш в Redis),
-// поэтому тесты можно запускать сколько угодно раз. Тесты рассчитаны на небольшую базу (7 задач): после
-// php bin/load-bigdata.php сначала выполните php bin/reset-db.php (тесты делают это сами в начале).
+// В начале база данных возвращается к исходному состоянию (bin/reset-db.php), поэтому тесты можно запускать сколько угодно раз.
 // Код завершения 0 — все проверки прошли, 1 — есть ошибки (удобно для автоматического запуска).
 
 declare(strict_types=1);
 
-$args = array_values(array_filter(array_slice($argv, 1), fn(string $a): bool => !str_starts_with($a, '--')));
-$skipReports = in_array('--skip-reports', $argv, true);
-$base = rtrim($args[0] ?? 'http://127.0.0.1:8012', '/');
-$root = dirname(__DIR__);
+use App\Core\Queue;
 
-// Подключаем код приложения: тесту нужны база данных и Redis (чтобы «состарить» токены и заглянуть в кеш)
-define('BASE_PATH', $root);
-define('APP_PATH', $root . '/app');
-require APP_PATH . '/autoload.php';
-require APP_PATH . '/helpers.php';
+$base = rtrim($argv[1] ?? 'http://127.0.0.1:8012', '/');
+$root = dirname(__DIR__);
 
 // ---------------------------------------------------------------------
 // Инструменты теста (ГОТОВО)
 // ---------------------------------------------------------------------
 
 // Отправляет запрос. Возвращает ['status' => 200, 'headers' => [...], 'json' => [...], 'body' => '...'].
-function call(string $method, string $path, ?array $body = null, ?string $token = null, ?string $rawBody = null, array $extraHeaders = []): array
+function call(string $method, string $path, ?array $body = null, ?string $token = null, ?string $rawBody = null, bool $bypass = false): array
 {
     global $base;
-    $headers = ['Accept: application/json', ...$extraHeaders];
+    $headers = ['Accept: application/json'];
+    if ($bypass) {
+        $headers[] = 'X-Cache-Mode: off';
+    }
     if ($token !== null) {
         $headers[] = 'Authorization: Bearer ' . $token;
     }
@@ -48,18 +40,17 @@ function call(string $method, string $path, ?array $body = null, ?string $token 
         'ignore_errors' => true,                           // коды 4xx и 5xx — это тоже ответ, а не сбой
         'timeout' => 10,
     ]]);
-    $text = @file_get_contents($base . $path, false, $context);
-    for ($attempt = 1; $text === false && $attempt <= 2; $attempt++) {      // встроенный сервер PHP изредка обрывает соединение: пробуем ещё раз
-        usleep(300_000);
-        $text = @file_get_contents($base . $path, false, $context);
-    }
-    if ($text === false) {
+    $stream = @fopen($base . $path, 'rb', false, $context);
+    if ($stream === false) {
         fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S 127.0.0.1:8012 -t public)?\n");
         exit(2);
     }
+    $text = stream_get_contents($stream);
+    $lines = stream_get_meta_data($stream)['wrapper_data'];
+    fclose($stream);
     $status = 0;
     $responseHeaders = [];
-    foreach ($http_response_header as $line) {
+    foreach ($lines as $line) {
         if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
             $status = (int) $m[1];
         } elseif (str_contains($line, ':')) {
@@ -86,14 +77,14 @@ function check(string $name, bool $ok, string $details = ''): void
     global $passed, $failed;
     if ($ok) {
         $passed++;
-        echo "  \033[32mPASS\033[0m  $name\n";
+        echo "  PASS  $name\n";
     } else {
         $failed++;
-        echo "  \033[31mFAIL\033[0m  $name" . ($details !== '' ? "  ($details)" : '') . "\n";
+        echo "  FAIL  $name" . ($details !== '' ? "  ($details)" : '') . "\n";
     }
 }
 
-// Проверка кода ответа: expectStatus('POST /api/tasks без токена', 401, $response)
+// Проверка кода ответа: expectStatus('POST /api/borrows без токена', 401, $response)
 function expectStatus(string $name, int $expected, array $r): void
 {
     check($name . ' → ' . $expected, $r['status'] === $expected, 'получен код ' . $r['status']);
@@ -111,8 +102,133 @@ function rows(array $r): array
     return is_array($r['json']) && array_is_list($r['json']) ? $r['json'] : [];
 }
 
-// Запускает воркер, который выполняет всё, что есть в очереди, и выходит (ГОТОВО). Паузы «отправки» и повторов сокращены до нуля,
-// чтобы тесты шли быстро. Возвращает журнал воркера (его вывод).
+
+require $root . '/bin/reset-db.php';
+$db = App\Core\Database::connection();
+
+section('1. Вход и защита API');
+foreach (['borrows', 'readers', 'books', 'auth/me'] as $path) {
+    expectStatus("GET /api/$path без токена", 401, call('GET', "/api/$path"));
+}
+expectStatus('Неверный пароль', 401, call('POST', '/api/auth/login', ['email' => 'vika@example.com', 'password' => '000000']));
+expectStatus('Пустые поля', 422, call('POST', '/api/auth/login', []));
+expectStatus('Повреждённый JSON', 400, call('POST', '/api/auth/login', null, null, '{'));
+
+$r = call('POST', '/api/auth/login', ['email' => 'vika@example.com', 'password' => '123456']);
+expectStatus('Вход администратора', 200, $r);
+$admin = $r['json']['token'] ?? '';
+check('Срок действия два часа', abs(strtotime($r['json']['expires_at'] ?? '') - time() - 7200) < 10);
+$me = call('GET', '/api/auth/me', null, $admin);
+check('Профиль администратора без пароля и хеша', ($me['json']['role'] ?? '') === 'admin'
+    && !str_contains($r['body'] . $me['body'], 'password'));
+$hashes = $db->query('SELECT password_hash FROM users')->fetchAll(PDO::FETCH_COLUMN);
+check('В базе два хеша паролей', count($hashes) === 2 && password_verify('123456', $hashes[0]) && password_verify('123456', $hashes[1]));
+check('В базе только хеш токена', strlen($admin) === 64
+    && $db->query('SELECT token_hash FROM auth_tokens')->fetchColumn() === hash('sha256', $admin));
+
+section('2. Права и выборки');
+$user = login('alexey@example.com');
+expectStatus('Библиотекарь не удаляет выдачу', 403, call('DELETE', '/api/borrows/1', null, $user));
+expectStatus('Библиотекарь не создаёт книгу', 403, call('POST', '/api/books', [], $user));
+expectStatus('Библиотекарь не меняет читателя', 403, call('PATCH', '/api/readers/1', [], $user));
+expectStatus('Читатель с выдачами', 409, call('DELETE', '/api/readers/1', null, $admin));
+expectStatus('Книга с выдачами', 409, call('DELETE', '/api/books/1', null, $admin));
+check('Семь выдач', count(rows(call('GET', '/api/borrows', null, $user))) === 7);
+check('Выдачи читателя', count(rows(call('GET', '/api/readers/1/borrows', null, $user))) === 2);
+check('Фильтр', array_column(rows(call('GET', '/api/borrows?reader_id=2&status=overdue', null, $user)), 'id') === [5, 2]);
+$r = call('GET', '/api/borrows?q=' . rawurlencode("' OR 1=1 --"), null, $user);
+check('Строка поиска передаётся параметром', $r['status'] === 200 && $r['json'] === []);
+$r = call('DELETE', '/api/borrows', null, $admin);
+check('Недопустимый метод и Allow', $r['status'] === 405 && isset($r['headers']['allow']));
+
+section('3. Работа с выдачами');
+$r = call('POST', '/api/borrows', ['reader_id' => 999], $user);
+check('422 и ошибки трёх полей', $r['status'] === 422 && isset($r['json']['errors']['reader_id'], $r['json']['errors']['book_id'], $r['json']['errors']['due_date']));
+$data = ['reader_id' => 1, 'book_id' => 2, 'due_date' => '2027-01-20'];
+$r = call('POST', '/api/borrows', $data, $user);
+expectStatus('POST /api/borrows', 201, $r);
+$id = $r['json']['id'] ?? 0;
+$url = "/api/borrows/$id";
+check('Location и состояние', ($r['headers']['location'] ?? '') === $url && ($r['json']['status'] ?? '') === 'issued');
+check('GET по номеру', (call('GET', $url, null, $user)['json']['book_title'] ?? '') === 'Капитанская дочка');
+$data['reader_id'] = 2;
+$data['status'] = 'issued';
+expectStatus('PUT', 200, call('PUT', $url, $data, $user));
+expectStatus('PATCH', 200, call('PATCH', $url, ['status' => 'returned'], $user));
+$stmt = $db->prepare('SELECT reader_id, status FROM borrows WHERE id = ?');
+$stmt->execute([$id]);
+check('Изменения сохранены в PostgreSQL', $stmt->fetch() === ['reader_id' => 2, 'status' => 'returned']);
+expectStatus('DELETE', 204, call('DELETE', $url, null, $admin));
+expectStatus('Запись удалена', 404, call('GET', $url, null, $admin));
+
+section('4. Справочники');
+foreach (['books' => ['title' => 'Метель', 'author' => 'Александр Пушкин', 'year' => 1831, 'genre' => 'Повесть'],
+          'readers' => ['name' => 'Тестовый читатель', 'card_number' => '009']] as $path => $fields) {
+    $r = call('POST', "/api/$path", $fields, $admin);
+    expectStatus("POST /api/$path", 201, $r);
+    $url = "/api/$path/" . ($r['json']['id'] ?? 0);
+    $changes = $path === 'books' ? ['year' => 1832] : ['card_number' => '010'];
+    expectStatus("PATCH $url", 200, call('PATCH', $url, $changes, $admin));
+    $item = call('GET', $url, null, $user);
+    check("GET $url", $item['status'] === 200 && !array_diff_assoc(array_merge($fields, $changes), $item['json']));
+    expectStatus("DELETE $url", 204, call('DELETE', $url, null, $admin));
+}
+
+section('5. Кеширование');
+App\Core\Cache::flushApp();
+$redis = App\Core\Cache::redis();
+$mode = fn(array $r) => $r['headers']['x-cache'] ?? '';
+$get = fn(string $path) => call('GET', '/api/' . $path, null, $admin);
+
+$books = $get('books');
+check('Первое чтение каталога даёт MISS', $mode($books) === 'MISS' && count(rows($books)) === 7);
+$again = $get('books');
+check('Повторное чтение даёт HIT и те же книги', $mode($again) === 'HIT' && rows($books) === rows($again));
+$ttl = $redis?->ttl('books:all');
+check('TTL каталога до 300 секунд', $ttl > 0 && $ttl <= 300);
+$redis?->expire('books:all', 1);
+sleep(2);
+check('После истечения TTL получен MISS', $mode($get('books')) === 'MISS');
+$off = call('GET', '/api/books', null, $admin, null, true);
+check('Обход кеша даёт BYPASS и те же книги', $mode($off) === 'BYPASS' && rows($off) === rows($books));
+check('Без токена кеш недоступен', call('GET', '/api/books')['status'] === 401);
+
+$all = $get('borrows');
+$byReader = $get('borrows?reader_id=2');
+$late = $get('borrows?reader_id=2&status=overdue');
+$search = $get('borrows?q=' . rawurlencode('Дубровский'));
+check('Номер читателя входит в ключ', $mode($byReader) === 'MISS'
+    && array_unique(array_column(rows($byReader), 'reader_id')) === [2]);
+check('Состояние входит в ключ', $mode($late) === 'MISS' && array_column(rows($late), 'id') === [5, 2]);
+check('Поиск имеет свой ключ', $mode($search) === 'MISS' && array_column(rows($search), 'book_title') === ['Дубровский']);
+check('Порядок параметров не меняет ключ', $mode($get('borrows?status=overdue&reader_id=2')) === 'HIT');
+check('Вложенный маршрут использует тот же список', $mode($get('readers/2/borrows')) === 'HIT');
+
+$created = call('POST', '/api/borrows', $data, $admin);
+$id = $created['json']['id'] ?? 0;
+$list = $get('borrows');
+check('После POST список содержит новую выдачу', $mode($list) === 'MISS'
+    && count(rows($list)) === count(rows($all)) + 1 && rows($list)[0]['id'] === $id);
+$path = "borrows/$id";
+check('Карточка выдачи даёт MISS, затем HIT', $mode($get($path)) === 'MISS' && $mode($get($path)) === 'HIT');
+call('PATCH', "/api/$path", ['status' => 'returned'], $admin);
+$item = $get($path);
+check('После PATCH карточка содержит новое состояние', $mode($item) === 'MISS' && $item['json']['status'] === 'returned');
+check('После PATCH обновился список', $mode($get('borrows')) === 'MISS');
+call('PATCH', '/api/books/2', ['title' => 'Новое название'], $admin);
+$item = $get($path);
+check('Изменение книги обновляет каталог и карточку', $mode($get('books')) === 'MISS'
+    && $mode($item) === 'MISS' && $item['json']['book_title'] === 'Новое название');
+$get('readers');
+call('PATCH', '/api/readers/2', ['name' => 'Новый читатель'], $admin);
+check('Изменение имени обновляет читателей и карточку', $mode($get('readers')) === 'MISS'
+    && $get($path)['json']['reader_name'] === 'Новый читатель');
+$get('borrows');
+call('DELETE', "/api/$path", null, $admin);
+check('После DELETE карточка недоступна', $get($path)['status'] === 404);
+$list = $get('borrows');
+check('После DELETE выдачи нет в списке', $mode($list) === 'MISS' && !in_array($id, array_column(rows($list), 'id')));
+
 function runWorker(): string
 {
     global $root;
@@ -126,267 +242,28 @@ function runWorker(): string
     return $log;
 }
 
-// Возвращаем исходные данные в базе (вывод скрипта не нужен: в Windows он уходит в NUL, в Linux и macOS — в /dev/null)
-$devNull = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/reset-db.php') . ' > ' . $devNull);
+section('6. Очередь уведомлений');
+Queue::flush();
+$path = '/api/borrows/1';
+$edit = call('PATCH', $path, ['status' => 'issued'], $user);
+check('Прежнее состояние не создаёт задачу', $edit['status'] === 200 && Queue::stats()['waiting'] === 0);
+$r = call('PATCH', $path, ['status' => 'returned'], $user);
+$jobId = $r['headers']['x-job-id'] ?? '';
+check('Смена состояния вернула номер задачи', $jobId !== '' && Queue::stats()['waiting'] === 1);
+check('До запуска воркера уведомлений нет', $get('notifications')['json'] === []);
+[$job, $raw] = Queue::reserve();
+check('Задача в обработке', $job['id'] === $jobId && Queue::stats()['processing'] === 1);
+App\Jobs\Jobs::run($job);
+// Завершение между записью в PostgreSQL и подтверждением. Второй запуск повторит задачу.
+runWorker();
+$notes = rows($get('notifications'));
+check('Повтор после сбоя оставил одно уведомление', count($notes) === 1 && Queue::stats()['processing'] === 0);
+check('В сообщении есть книга и переход состояния', str_contains($notes[0]['message'], 'Война и мир')
+    && str_contains($notes[0]['message'], 'На руках → Возвращена'));
+check('Библиотекарь не видит сообщения администратора', call('GET', '/api/notifications', null, $user)['json'] === []);
+expectStatus('Уведомления без входа', 401, call('GET', '/api/notifications'));
 
-$manager = login('anna@example.com');                      // руководитель
-$developer = login('igor@example.com');                    // разработчик
-
-// ---------------------------------------------------------------------
-section('1. Вход в систему');
-// ---------------------------------------------------------------------
-$r = call('POST', '/api/auth/login', ['email' => 'anna@example.com', 'password' => '123456']);
-expectStatus('вход с верными данными', 200, $r);
-check('в ответе есть токен из 64 символов', strlen($r['json']['token'] ?? '') === 64);
-check('в ответе есть участник с ролью manager', ($r['json']['user']['role'] ?? '') === 'manager');
-check('в ответе НЕТ хеша пароля', !str_contains($r['body'], 'password_hash') && !str_contains($r['body'], '$2y$'));
-
-$wrongPassword = call('POST', '/api/auth/login', ['email' => 'anna@example.com', 'password' => 'неверный']);
-expectStatus('вход с неверным паролем', 401, $wrongPassword);
-$unknownEmail = call('POST', '/api/auth/login', ['email' => 'nobody@example.com', 'password' => '123456']);
-expectStatus('вход с несуществующей почтой', 401, $unknownEmail);
-check('сообщения для неверного пароля и несуществующей почты одинаковы',
-    ($wrongPassword['json']['error'] ?? 'a') === ($unknownEmail['json']['error'] ?? 'b'));
-
-$r = call('POST', '/api/auth/login', ['email' => '', 'password' => '']);
-expectStatus('вход с пустыми полями', 422, $r);
-check('ошибки 422 указывают поля email и password', isset($r['json']['errors']['email'], $r['json']['errors']['password']));
-expectStatus('вход с телом «abc» (не JSON)', 400, call('POST', '/api/auth/login', null, null, 'abc'));
-expectStatus('GET на адрес входа', 405, call('GET', '/api/auth/login'));
-
-// ---------------------------------------------------------------------
-section('2. Защита адресов API');
-// ---------------------------------------------------------------------
-expectStatus('GET /api/tasks без токена', 401, call('GET', '/api/tasks'));
-expectStatus('POST /api/tasks без токена', 401, call('POST', '/api/tasks', ['title' => 'Без входа', 'project_id' => 1]));
-expectStatus('GET /api/tasks с неверным токеном', 401, call('GET', '/api/tasks', null, str_repeat('a', 64)));
-expectStatus('GET /api/tasks с действительным токеном', 200, call('GET', '/api/tasks', null, $manager));
-$r = call('GET', '/api/auth/me', null, $developer);
-expectStatus('GET /api/auth/me', 200, $r);
-check('/api/auth/me возвращает вошедшего участника', ($r['json']['email'] ?? '') === 'igor@example.com');
-expectStatus('несуществующий адрес с токеном', 404, call('GET', '/api/unknown', null, $manager));
-$r = call('DELETE', '/api/users', null, $manager);
-expectStatus('DELETE /api/users (нет такого маршрута)', 405, $r);
-check('в ответе 405 есть заголовок Allow', isset($r['headers']['allow']));
-
-// ---------------------------------------------------------------------
-section('3. Роли и права (manager может всё, developer не удаляет и не управляет проектами)');
-// ---------------------------------------------------------------------
-$created = call('POST', '/api/tasks', ['title' => 'Задача для проверки прав', 'project_id' => 1], $developer);
-expectStatus('developer создаёт задачу', 201, $created);
-$id = $created['json']['id'] ?? 0;
-expectStatus('developer удаляет задачу', 403, call('DELETE', "/api/tasks/$id", null, $developer));
-expectStatus('developer создаёт проект', 403, call('POST', '/api/projects', ['title' => 'Чужой проект'], $developer));
-expectStatus('developer удаляет проект', 403, call('DELETE', '/api/projects/3', null, $developer));
-expectStatus('developer создаёт участника', 403, call('POST', '/api/users', ['name' => 'Хакер', 'email' => 'h@example.com', 'password' => '123456', 'role' => 'manager'], $developer));
-$r = call('GET', '/api/users', null, $developer);
-expectStatus('developer смотрит список участников', 200, $r);
-check('в списке участников НЕТ хешей паролей', !str_contains($r['body'], 'password_hash'));
-expectStatus('manager удаляет задачу', 204, call('DELETE', "/api/tasks/$id", null, $manager));
-
-// ---------------------------------------------------------------------
-section('4. Задачи: полный цикл (создание → поиск → изменение → удаление)');
-// ---------------------------------------------------------------------
-$r = call('POST', '/api/tasks', ['title' => 'Проверить интеграцию', 'description' => 'Сквозной сценарий', 'project_id' => 2, 'priority' => 'high', 'due_date' => '2026-12-01'], $manager);
-expectStatus('создание задачи', 201, $r);
-check('в ответе есть Location', str_starts_with($r['headers']['location'] ?? '', '/api/tasks/'));
-check('статус по умолчанию — new', ($r['json']['status'] ?? '') === 'new');
-check('описание сохранилось', ($r['json']['description'] ?? '') === 'Сквозной сценарий');
-$id = $r['json']['id'] ?? 0;
-
-$r = call('GET', '/api/tasks?q=' . rawurlencode('ИНТЕГРАЦИЮ'), null, $manager);   // русские буквы в адресе кодируются
-check('поиск по части названия без учёта регистра находит задачу', count(rows($r)) === 1 && (rows($r)[0]['id'] ?? 0) === $id);
-$r = call('GET', '/api/tasks?q=' . rawurlencode("' OR 1=1 --"), null, $manager);
-check('SQL-инъекция в поиске не срабатывает (ничего не найдено, запрос не сломан)', $r['status'] === 200 && rows($r) === [] && is_array($r['json']));
-$r = call('GET', '/api/tasks?q=' . rawurlencode('%'), null, $manager);
-check('знак % в поиске ищется как обычный символ, а не «любые символы»', $r['status'] === 200 && rows($r) === [] && is_array($r['json']));
-$r = call('GET', '/api/tasks?sort=-id', null, $manager);
-check('sort=-id: новая задача первая', (rows($r)[0]['id'] ?? 0) === $id);
-$r = call('GET', '/api/tasks?status=done', null, $manager);
-check('фильтр status=done оставляет только выполненные', count(rows($r)) > 0 && count(array_filter(rows($r), fn($t) => $t['status'] !== 'done')) === 0);
-
-$r = call('PATCH', "/api/tasks/$id", ['status' => 'done'], $developer);
-expectStatus('PATCH: отметить выполненной', 200, $r);
-check('изменился только статус', ($r['json']['status'] ?? '') === 'done' && ($r['json']['title'] ?? '') === 'Проверить интеграцию');
-
-$r = call('POST', '/api/tasks', ['title' => 'Да', 'project_id' => 77, 'status' => 'x'], $manager);
-expectStatus('создание с неверными данными', 422, $r);
-check('в ответе 422 перечислены поля title, project_id, status',
-    isset($r['json']['errors']['title'], $r['json']['errors']['project_id'], $r['json']['errors']['status']));
-
-expectStatus('удаление задачи', 204, call('DELETE', "/api/tasks/$id", null, $manager));
-expectStatus('повторное удаление', 404, call('DELETE', "/api/tasks/$id", null, $manager));
-expectStatus('GET удалённой задачи', 404, call('GET', "/api/tasks/$id", null, $manager));
-
-// ---------------------------------------------------------------------
-section('5. Проекты и участники');
-// ---------------------------------------------------------------------
-expectStatus('удаление проекта с задачами', 409, call('DELETE', '/api/projects/1', null, $manager));
-$r = call('POST', '/api/users', ['name' => 'Новый Сотрудник', 'email' => 'new@example.com', 'password' => 'secret1', 'role' => 'tester'], $manager);
-expectStatus('manager создаёт участника', 201, $r);
-check('в ответе нет пароля и хеша', !isset($r['json']['password']) && !isset($r['json']['password_hash']));
-expectStatus('участник с повторной почтой', 409, call('POST', '/api/users', ['name' => 'Двойник', 'email' => 'NEW@example.com', 'password' => 'secret1', 'role' => 'tester'], $manager));
-expectStatus('участник со слабым паролем', 422, call('POST', '/api/users', ['name' => 'Слабый', 'email' => 'weak@example.com', 'password' => '123', 'role' => 'tester'], $manager));
-check('новый участник входит со своим паролем', strlen(login('new@example.com', 'secret1')) === 64);
-
-// ---------------------------------------------------------------------
-section('6. Завершение сессии и срок действия токена');
-// ---------------------------------------------------------------------
-$token = login('maria@example.com');
-expectStatus('токен работает до выхода', 200, call('GET', '/api/tasks', null, $token));
-expectStatus('POST /api/auth/logout', 204, call('POST', '/api/auth/logout', null, $token));
-expectStatus('после выхода токен не работает', 401, call('GET', '/api/tasks', null, $token));
-
-$token = login('maria@example.com');
-// «Состарим» все токены прямо в базе: срок вышел час назад (тест подключается к той же базе, что и сервер)
-try {
-    App\Core\Database::connection()->exec("UPDATE auth_tokens SET expires_at = now() - interval '1 hour'");
-} catch (Throwable $e) {
-    check('подключение к базе данных из теста', false, $e->getMessage());
-}
-expectStatus('токен с истёкшим сроком', 401, call('GET', '/api/tasks', null, $token));
-
-// ---------------------------------------------------------------------
-section('7. Дополнительные проверки');
-// ---------------------------------------------------------------------
-$manager = login('anna@example.com');                      // предыдущий раздел «состарил» все токены: входим заново
-$tester = login('maria@example.com');
-
-$r = call('GET', '/api/projects/2/tasks', null, $manager);
-expectStatus('задачи проекта 2', 200, $r);
-check('у проекта 2 три задачи', count(rows($r)) === 3);
-$r = call('GET', '/api/tasks?project_id=2', null, $manager);
-check('фильтр project_id=2 возвращает три задачи', count(rows($r)) === 3);
-expectStatus('PATCH несуществующей задачи', 404, call('PATCH', '/api/tasks/9999', ['status' => 'done'], $manager));
-expectStatus('вход с почтой в другом регистре (ANNA@example.com)', 200, call('POST', '/api/auth/login', ['email' => 'ANNA@example.com', 'password' => '123456']));
-expectStatus('tester не может удалять задачи', 403, call('DELETE', '/api/tasks/1', null, $tester));
-$titles = array_column(rows(call('GET', '/api/tasks?sort=title', null, $manager)), 'title');
-$sorted = $titles;
-usort($sorted, fn(string $a, string $b): int => $a <=> $b);
-check('sort=title: названия идут по порядку', $titles === $sorted);
-
-// ---------------------------------------------------------------------
-section('8. Кеширование в Redis');
-// ---------------------------------------------------------------------
-$redis = App\Core\Cache::redis();                          // то же соединение, что у приложения (ключи с префиксом taskapp:)
-if ($redis === null) {
-    check('Redis доступен тесту (php bin/redis-check.php)', false, 'не удалось подключиться к Redis');
-} else {
-    $manager = login('anna@example.com');                  // раздел 6 «состарил» токены
-    $hit = fn(array $r): string => $r['headers']['x-cache'] ?? '-';   // значение заголовка X-Cache: HIT, MISS или BYPASS
-    $sum = fn(array $r): int => array_sum(array_column(rows($r), 'total'));
-    App\Core\Cache::flushApp();
-
-    // --- справочник проектов
-    $a = call('GET', '/api/projects', null, $manager);
-    $b = call('GET', '/api/projects', null, $manager);
-    check('проекты: первый запрос — MISS, второй — HIT', $hit($a) === 'MISS' && $hit($b) === 'HIT', 'получено ' . $hit($a) . ', ' . $hit($b));
-    check('проекты: данные из кеша совпадают с данными из базы', $a['json'] === $b['json'] && count(rows($a)) === 3);
-    $ttl = $redis->ttl('projects:all');
-    check('у ключа projects:all есть время жизни: больше 0 и не больше 300 с', $ttl > 0 && $ttl <= 300, "ttl = $ttl");
-    expectStatus('кеш не отменяет проверку входа: без токена', 401, call('GET', '/api/projects'));
-
-    // --- карточка задачи и инвалидация при изменении
-    $a = call('GET', '/api/tasks/2', null, $manager);
-    $b = call('GET', '/api/tasks/2', null, $manager);
-    check('карточка: первый запрос — MISS, второй — HIT', $hit($a) === 'MISS' && $hit($b) === 'HIT', 'получено ' . $hit($a) . ', ' . $hit($b));
-    call('PATCH', '/api/tasks/2', ['title' => 'Название после изменения'], $manager);
-    $c = call('GET', '/api/tasks/2', null, $manager);
-    check('после PATCH карточка пересоздана (MISS) и содержит новое название', $hit($c) === 'MISS' && ($c['json']['title'] ?? '') === 'Название после изменения', 'получено ' . $hit($c) . ', ' . ($c['json']['title'] ?? ''));
-
-    // --- список задач
-    $a = call('GET', '/api/tasks?sort=-id', null, $manager);
-    $b = call('GET', '/api/tasks?sort=-id', null, $manager);
-    check('список: первый запрос — MISS, второй — HIT', $hit($a) === 'MISS' && $hit($b) === 'HIT', 'получено ' . $hit($a) . ', ' . $hit($b));
-    check('X-Total-Count одинаков при MISS и HIT и равен 7', ($a['headers']['x-total-count'] ?? '') === '7' && ($b['headers']['x-total-count'] ?? '') === '7');
-    $r1 = call('GET', '/api/tasks?q=' . rawurlencode('экран'), null, $manager);
-    $r2 = call('GET', '/api/tasks?q=' . rawurlencode('уведомл'), null, $manager);
-    check('разные запросы списка имеют разные ключи (оба — MISS)', $hit($r1) === 'MISS' && $hit($r2) === 'MISS' && $r1['json'] !== $r2['json']);
-
-    // --- отчёт и инвалидация при добавлении задачи
-    $a = call('GET', '/api/reports/summary', null, $manager);
-    $b = call('GET', '/api/reports/summary', null, $manager);
-    check('отчёт: первый запрос — MISS, второй — HIT', $hit($a) === 'MISS' && $hit($b) === 'HIT', 'получено ' . $hit($a) . ', ' . $hit($b));
-    $before = $sum($a);
-    $created = call('POST', '/api/tasks', ['title' => 'Задача для проверки кеша', 'project_id' => 1], $manager);
-    $newId = $created['json']['id'] ?? 0;
-    $list = call('GET', '/api/tasks?sort=-id', null, $manager);
-    check('после POST список пересоздан (MISS), новая задача — первая', $hit($list) === 'MISS' && (rows($list)[0]['id'] ?? 0) === $newId);
-    $report = call('GET', '/api/reports/summary', null, $manager);
-    check('после POST отчёт пересчитан (MISS): задач стало на одну больше', $hit($report) === 'MISS' && $sum($report) === $before + 1, "было $before, стало " . $sum($report));
-    check('в Redis появилась версия списков tasks:version', (int) $redis->get('tasks:version') >= 1);
-
-    // --- удаление и проекты
-    expectStatus('DELETE задачи', 204, call('DELETE', "/api/tasks/$newId", null, $manager));
-    $gone = call('GET', "/api/tasks/$newId", null, $manager);
-    expectStatus('после DELETE карточка не «залипла» в кеше', 404, $gone);
-    call('POST', '/api/projects', ['title' => 'Проект для проверки кеша'], $manager);
-    $projects = call('GET', '/api/projects', null, $manager);
-    check('после POST проекта список проектов пересоздан (MISS) и содержит новый', $hit($projects) === 'MISS' && count(rows($projects)) === 4);
-
-    // --- режим измерений и срок жизни
-    $bypass = call('GET', '/api/projects', null, $manager, null, ['X-Cache-Mode: off']);
-    check('заголовок X-Cache-Mode: off обходит кеш (BYPASS)', $hit($bypass) === 'BYPASS', 'получено ' . $hit($bypass));
-    call('GET', '/api/projects', null, $manager);
-    $redis->expire('projects:all', 1);                     // «состарим» ключ: через секунду Redis его удалит
-    sleep(2);
-    $after = call('GET', '/api/projects', null, $manager);
-    check('по истечении времени жизни ключ удалён, следующий запрос — MISS', $hit($after) === 'MISS', 'получено ' . $hit($after));
-}
-
-// ---------------------------------------------------------------------
-section('9. Свои проверки кеша');
-// ---------------------------------------------------------------------
-$deleted = call('POST', '/api/tasks', ['title' => 'Задача для удаления', 'project_id' => 2], $manager);
-$deletedId = $deleted['json']['id'] ?? 0;
-call('GET', "/api/tasks/$deletedId", null, $manager);      // попала в кеш
-call('DELETE', "/api/tasks/$deletedId", null, $manager);
-expectStatus('после удаления задача не отдаётся из кеша', 404, call('GET', "/api/tasks/$deletedId", null, $manager));
-
-$p = call('GET', '/api/tasks?project_id=2', null, $manager);
-$q = call('GET', '/api/tasks?project_id=3', null, $manager);
-check('списки разных проектов не смешиваются', count(rows($p)) === 3 && count(rows($q)) === 1);
-
-call('PATCH', '/api/projects/1', ['description' => 'Изменённое описание'], $manager);
-$reportAfter = call('GET', '/api/reports/summary', null, $manager);
-check('после изменения проекта отчёт пересчитан (MISS)', ($reportAfter['headers']['x-cache'] ?? '') === 'MISS');
-
-call('GET', '/api/projects', null, $manager);              // снова положили проекты в кеш
-$ttlList = $redis->ttl('projects:all');
-check('у списка проектов в Redis есть время жизни', $ttlList > 0 && $ttlList <= 300, "ttl = $ttlList");
-
-// ---------------------------------------------------------------------
-section('10. Очередь: уведомление при смене статуса (шаги 1–3)');
-// ---------------------------------------------------------------------
-use App\Core\Queue;
-
-$manager = login('anna@example.com');                      // токены разделов 6–7 могли быть отозваны: входим заново
-$developer = login('igor@example.com');
-Queue::flush();                                            // начинаем с пустой очереди
-$started = microtime(true);
-$r = call('PATCH', '/api/tasks/2', ['status' => 'done'], $developer);   // Игорь завершает задачу № 2
-$ms = (microtime(true) - $started) * 1000;
-expectStatus('PATCH статуса задачи', 200, $r);
-check('ответ пришёл быстро (меньше 1,5 с), хотя «отправка уведомления» занимает 2 с', $ms < 1500, round($ms) . ' мс');
-check('в ответе есть заголовок X-Job-Id (16 символов)', strlen($r['headers']['x-job-id'] ?? '') === 16, 'получено «' . ($r['headers']['x-job-id'] ?? '') . '»');
-check('задача лежит в очереди', Queue::stats()['waiting'] === 1, 'в очереди ' . Queue::stats()['waiting']);
-check('уведомления ещё нет: его создаст воркер', count(rows(call('GET', '/api/notifications', null, $manager))) === 0);
-
-$log = runWorker();
-$s = Queue::stats();
-check('воркер выполнил задачу: очередь, «в работе» и «мёртвые» пусты', $s['waiting'] === 0 && $s['processing'] === 0 && $s['dead'] === 0, json_encode($s));
-$notes = rows(call('GET', '/api/notifications', null, $manager));
-check('руководитель (Анна) получила уведомление', count($notes) === 1 && str_contains($notes[0]['message'] ?? '', 'Игорь'), 'уведомлений: ' . count($notes));
-check('автор изменения (Игорь) уведомление не получил', count(rows(call('GET', '/api/notifications', null, $developer))) === 0);
-expectStatus('GET /api/notifications без токена', 401, call('GET', '/api/notifications'));
-
-$r = call('PATCH', '/api/tasks/2', ['status' => 'in_progress'], $developer, null, ['X-Queue-Mode: sync']);
-check('режим sync: задача выполнена прямо в запросе (X-Job-Id: sync)', ($r['headers']['x-job-id'] ?? '') === 'sync', 'получено «' . ($r['headers']['x-job-id'] ?? '') . '»');
-check('режим sync: очередь пуста, а уведомление уже есть', Queue::stats()['waiting'] === 0 && count(rows(call('GET', '/api/notifications', null, $manager))) === 2);
-
-// ---------------------------------------------------------------------
-section('11. Воркер: ошибки, повторы и восстановление после сбоя (шаг 3)');
+section('7. Воркер: ошибки, повторы и восстановление после сбоя (шаг 3)');
 // ---------------------------------------------------------------------
 Queue::flush();
 Queue::push('no_such_type', ['x' => 1]);                   // задача неизвестного типа: воркер не сможет её выполнить
@@ -413,66 +290,44 @@ $log = runWorker();
 $s = Queue::stats();
 check('новый воркер вернул её в очередь и выполнил', str_contains($log, 'возвращено в очередь') && str_contains($log, 'готово за') && $s['processing'] === 0 && $s['waiting'] === 0 && $s['dead'] === 0, json_encode($s));
 
-putenv('NOTIFY_SECONDS=0');                                // не ждать 2 секунды в проверке ниже
-$payload = ['task_id' => 2, 'title' => 'Проверка', 'old_status' => 'new', 'new_status' => 'done', 'actor_id' => 2, 'actor_name' => 'Игорь'];
-(new App\Jobs\NotificationJob())->handle($payload, 'testjob00000001', 1);
-(new App\Jobs\NotificationJob())->handle($payload, 'testjob00000001', 2);   // та же задача выполнена ПОВТОРНО (например, после сбоя)
-$count = (int) App\Core\Database::connection()->query("SELECT COUNT(*) FROM notifications WHERE job_id = 'testjob00000001'")->fetchColumn();
-check('идемпотентность: повторное выполнение не создаёт второго уведомления', $count === 1, "уведомлений: $count");
-
-// ---------------------------------------------------------------------
-if ($skipReports) {
-    echo "\n12. Отчёт: пропущен (--skip-reports)\n";
-} else {
-    section('12. Отчёт в фоне: POST → 202 → воркер → готовый файл (шаг 4)');
-    // -----------------------------------------------------------------
-    Queue::flush();
-    $r = call('POST', '/api/reports', [], $manager);
-    expectStatus('POST /api/reports', 202, $r);
-    check('в ответе есть Location', str_starts_with($r['headers']['location'] ?? '', '/api/reports/'));
-    check('статус новой заявки — queued', ($r['json']['status'] ?? '') === 'queued', 'получено «' . ($r['json']['status'] ?? '') . '»');
-    check('задача на построение отчёта лежит в очереди', Queue::stats()['waiting'] === 1);
-    $reportId = $r['json']['id'] ?? 0;
-
-    $r = call('GET', "/api/reports/$reportId", null, $manager);
-    check('до запуска воркера статус заявки — queued', $r['status'] === 200 && ($r['json']['status'] ?? '') === 'queued');
-    expectStatus('скачать неготовый отчёт', 409, call('GET', "/api/reports/$reportId/download", null, $manager));
-
-    runWorker();
-    $r = call('GET', "/api/reports/$reportId", null, $manager);
-    $total = (int) App\Core\Database::connection()->query('SELECT COUNT(*) FROM tasks')->fetchColumn();
-    check('после воркера статус — done, число строк равно числу задач', ($r['json']['status'] ?? '') === 'done' && ($r['json']['rows_count'] ?? -1) === $total, json_encode($r['json'], JSON_UNESCAPED_UNICODE));
-    $file = call('GET', "/api/reports/$reportId/download", null, $manager);
-    expectStatus('скачивание готового отчёта', 200, $file);
-    check('файл — CSV: есть строка заголовка и по строке на каждую задачу',
-        str_contains($file['body'], 'id;project;title;status;priority;due_date') && count(array_filter(explode("\n", trim($file['body'])))) === $total + 1);
-
-    $mine = call('POST', '/api/reports', [], $developer);
-    $mineId = $mine['json']['id'] ?? 0;
-    expectStatus('чужую заявку на отчёт смотреть нельзя (Игорь смотрит заявку Анны)', 403, call('GET', "/api/reports/$reportId", null, $developer));
-    expectStatus('руководитель смотрит заявку подчинённого', 200, call('GET', "/api/reports/$mineId", null, $manager));
-    expectStatus('несуществующая заявка', 404, call('GET', '/api/reports/9999', null, $manager));
-    expectStatus('POST /api/reports без токена', 401, call('POST', '/api/reports', []));
-    Queue::flush();
-}
-
-// ---------------------------------------------------------------------
-section('13. Свои проверки очереди');
-// ---------------------------------------------------------------------
-Queue::flush();
-call('PATCH', '/api/tasks/3', ['title' => 'Новое название без смены статуса'], $developer);
-check('правка без смены статуса не ставит задачу в очередь', Queue::stats()['waiting'] === 0, 'в очереди ' . Queue::stats()['waiting']);
-
-$before = Queue::stats();
-call('PATCH', '/api/tasks/3', ['status' => 'done'], $developer);
-check('смена статуса ставит ровно одну задачу', Queue::stats()['waiting'] === $before['waiting'] + 1);
+section('8. Отчёт по выдачам');
+expectStatus('Заказ без входа', 401, call('POST', '/api/reports', []));
+$r = call('POST', '/api/reports', [], $admin);
+$url = '/api/reports/' . $r['json']['id'];
+check('Заявка принята, адрес и номер задачи получены', $r['status'] === 202
+    && $r['headers']['location'] === $url && isset($r['headers']['x-job-id']));
+check('Заявка ожидает обработки', call('GET', $url, null, $admin)['json']['status'] === 'queued');
+expectStatus('Файл ещё не готов', 409, call('GET', "$url/download", null, $admin));
+expectStatus('Чужая заявка', 403, call('GET', $url, null, $user));
+expectStatus('Заявка без входа', 401, call('GET', $url));
+expectStatus('Несуществующая заявка', 404, $get('reports/9999'));
+[$job, $raw] = Queue::reserve();
+App\Jobs\Jobs::run($job);
+$first = call('GET', $url, null, $admin)['json'];
 runWorker();
-$notes = rows(call('GET', '/api/notifications', null, $manager));
-check('в тексте уведомления есть название задачи', str_contains($notes[0]['message'] ?? '', 'Новое название без смены статуса'));
-Queue::flush();
+$ready = call('GET', $url, null, $admin)['json'];
+check('Отчёт готов, семь выдач', $ready['status'] === 'done' && $ready['rows_count'] === 7);
+check('Повтор сохранил файл и время готовности', $ready === $first);
+expectStatus('Чужой файл', 403, call('GET', "$url/download", null, $user));
+expectStatus('Файл без входа', 401, call('GET', "$url/download"));
+$file = call('GET', "$url/download", null, $admin);
+check('CSV содержит заголовок и семь строк', $file['status'] === 200
+    && str_contains($file['headers']['content-type'], 'text/csv')
+    && substr_count($file['body'], "\n") === 8 && str_contains($file['body'], 'Война и мир'));
+$r = call('POST', '/api/reports', [], $user);
+runWorker();
+$url = $r['headers']['location'];
+expectStatus('Библиотекарь скачивает свой файл', 200, call('GET', "$url/download", null, $user));
+expectStatus('Администратор видит заявку библиотекаря', 200, call('GET', $url, null, $admin));
+check('Очередь разобрана', array_sum(Queue::stats()) === 0);
 
-// ---------------------------------------------------------------------
-section('14. Журнал событий: запись (шаги 1–2)');
+section('9. Завершение сессии');
+expectStatus('Выход', 204, call('POST', '/api/auth/logout', null, $user));
+expectStatus('Отозванный токен', 401, call('GET', '/api/borrows', null, $user));
+$db->exec("UPDATE auth_tokens SET expires_at = now() - interval '1 hour'");
+expectStatus('Истёкший токен', 401, call('GET', '/api/borrows', null, $admin));
+
+section('10. Журнал событий: запись (шаги 1–2)');
 // ---------------------------------------------------------------------
 $db = App\Core\Database::connection();
 $countEvents = fn(string $type): int => (int) $db->query("SELECT COUNT(*) FROM events WHERE type = " . $db->quote($type))->fetchColumn();
@@ -481,61 +336,66 @@ $userId = fn(string $email): int => (int) $db->query("SELECT id FROM users WHERE
 
 $secret = 'Секрет-для-проверки-журнала-777';
 $before = $countEvents('login_failed');
-$r = call('POST', '/api/auth/login', ['email' => 'igor@example.com', 'password' => $secret]);
+$r = call('POST', '/api/auth/login', ['email' => 'alexey@example.com', 'password' => $secret]);
 expectStatus('вход с неверным паролем', 401, $r);
 $e = $lastEvent('login_failed');
 check('неудачный вход записан в журнал (login_failed)', $countEvents('login_failed') === $before + 1, 'событий было ' . $before . ', стало ' . $countEvents('login_failed'));
-check('в событии есть email и причина, а пароля нет нигде в записи', str_contains($e['details_text'] ?? '', 'igor@example.com') && str_contains($e['details_text'] ?? '', 'wrong_password') && !str_contains(json_encode($e, JSON_UNESCAPED_UNICODE), $secret));
+check('в событии есть email и причина, а пароля нет нигде в записи', str_contains($e['details_text'] ?? '', 'alexey@example.com') && str_contains($e['details_text'] ?? '', 'wrong_password') && !str_contains(json_encode($e, JSON_UNESCAPED_UNICODE), $secret));
 check('номер запроса в событии совпадает с заголовком ответа X-Request-Id', ($e['request_id'] ?? '') !== '' && ($e['request_id'] ?? '') === ($r['headers']['x-request-id'] ?? 'нет'), 'в событии «' . ($e['request_id'] ?? '') . '», в заголовке «' . ($r['headers']['x-request-id'] ?? '') . '»');
-check('участник известен (Игорь) — user_id заполнен, категория auth', (int) ($e['user_id'] ?? 0) === $userId('igor@example.com') && ($e['category'] ?? '') === 'auth');
+check('участник известен (Алексей) — user_id заполнен, категория auth', (int) ($e['user_id'] ?? 0) === $userId('alexey@example.com') && ($e['category'] ?? '') === 'auth');
 call('POST', '/api/auth/login', ['email' => 'nobody@example.com', 'password' => $secret]);
 $e = $lastEvent('login_failed');
 check('неизвестный email: событие записано, user_id пустой', str_contains($e['details_text'] ?? '', 'unknown_email') && $e['user_id'] === null);
 
 $before = $countEvents('login');
-$r = call('POST', '/api/auth/login', ['email' => 'igor@example.com', 'password' => '123456']);
-$igor = $r['json']['token'] ?? '';
+$r = call('POST', '/api/auth/login', ['email' => 'alexey@example.com', 'password' => '123456']);
+$alex = $r['json']['token'] ?? '';
 $e = $lastEvent('login');
-check('успешный вход записан (login), user_id — Игорь', $countEvents('login') === $before + 1 && (int) ($e['user_id'] ?? 0) === $userId('igor@example.com'));
-check('в событии входа нет токена и хеша пароля', $igor !== '' && !str_contains(json_encode($e, JSON_UNESCAPED_UNICODE), $igor) && !str_contains(json_encode($e), '$2y$'));
+check('успешный вход записан (login), user_id — Алексей', $countEvents('login') === $before + 1 && (int) ($e['user_id'] ?? 0) === $userId('alexey@example.com'));
+check('в событии входа нет токена и хеша пароля', $alex !== '' && !str_contains(json_encode($e, JSON_UNESCAPED_UNICODE), $alex) && !str_contains(json_encode($e), '$2y$'));
 $before = $countEvents('logout');
-expectStatus('выход', 204, call('POST', '/api/auth/logout', null, $igor));
+expectStatus('выход', 204, call('POST', '/api/auth/logout', null, $alex));
 $e = $lastEvent('logout');
-check('выход записан (logout), user_id — Игорь', $countEvents('logout') === $before + 1 && (int) ($e['user_id'] ?? 0) === $userId('igor@example.com'));
+check('выход записан (logout), user_id — Алексей', $countEvents('logout') === $before + 1 && (int) ($e['user_id'] ?? 0) === $userId('alexey@example.com'));
 
-$manager = login('anna@example.com');
-$annaId = $userId('anna@example.com');
-$r = call('POST', '/api/tasks', ['title' => 'Задача для журнала', 'project_id' => 1], $manager);
-$taskId = $r['json']['id'] ?? 0;
-$e = $lastEvent('task_created');
-check('создание задачи записано: task_created, номер задачи, автор — Анна', ($e['entity_type'] ?? '') === 'task' && (int) ($e['entity_id'] ?? 0) === $taskId && (int) ($e['user_id'] ?? 0) === $annaId && ($e['category'] ?? '') === 'data');
-call('PATCH', "/api/tasks/$taskId", ['status' => 'done', 'priority' => 'high'], $manager);
-$e = $lastEvent('task_updated');
-$changed = json_decode($e['details_text'] ?? '{}', true)['changed'] ?? [];
-check('изменение записано: task_updated, в details перечислены изменённые поля (status и priority)', (int) ($e['entity_id'] ?? 0) === $taskId && in_array('status', $changed, true) && in_array('priority', $changed, true) && !in_array('title', $changed, true), json_encode($changed));
-expectStatus('удаление задачи', 204, call('DELETE', "/api/tasks/$taskId", null, $manager));
-$e = $lastEvent('task_deleted');
-check('удаление записано: task_deleted, в details название удалённой задачи', (int) ($e['entity_id'] ?? 0) === $taskId && str_contains($e['details_text'] ?? '', 'Задача для журнала'));
-$failedDelete = $countEvents('task_deleted');
-call('DELETE', "/api/tasks/$taskId", null, $manager);
-check('неудавшееся действие (удаление уже удалённой задачи, 404) событием не записывается', $countEvents('task_deleted') === $failedDelete);
-
-$r = call('POST', '/api/projects', ['title' => 'Проект для журнала'], $manager);
-$projectId = $r['json']['id'] ?? 0;
-check('создание проекта записано (project_created)', (int) ($lastEvent('project_created')['entity_id'] ?? 0) === $projectId);
-call('PATCH', "/api/projects/$projectId", ['description' => 'Новое описание'], $manager);
-check('изменение проекта записано (project_updated)', (int) ($lastEvent('project_updated')['entity_id'] ?? 0) === $projectId);
-call('DELETE', "/api/projects/$projectId", null, $manager);
-check('удаление проекта записано (project_deleted)', (int) ($lastEvent('project_deleted')['entity_id'] ?? 0) === $projectId);
+$admin = login('vika@example.com');
+$adminId = $userId('vika@example.com');
+foreach ([
+    'borrow' => [['book_id' => 1, 'reader_id' => 2, 'due_date' => '2027-01-20'], ['status' => 'returned']],
+    'reader' => [['name' => 'Тестовый читатель', 'card_number' => '099'], ['name' => 'Читатель']],
+    'book' => [['title' => 'Метель', 'author' => 'Александр Пушкин', 'genre' => 'Повесть', 'year' => 1831], ['year' => 1832]],
+] as $entity => [$fields, $changes]) {
+    $url = '/api/' . $entity . 's';
+    $r = call('POST', $url, $fields, $admin);
+    $id = $r['json']['id'];
+    $e = $lastEvent($entity . '_created');
+    check("$entity: создание, автор и номер запроса", $r['status'] === 201 && $e['entity_type'] === $entity
+        && $e['entity_id'] === $id && $e['user_id'] === $adminId && $r['headers']['x-request-id'] === $e['request_id']);
+    $url .= '/' . $id;
+    $r = call('PATCH', $url, $changes, $admin);
+    $e = $lastEvent($entity . '_updated');
+    $details = json_decode($e['details_text'], true);
+    check("$entity: изменённые поля", $r['status'] === 200 && $e['entity_id'] === $id && $details['changed'] === array_keys($changes));
+    if ($entity === 'borrow') {
+        check('Переход состояния выдачи', $details['status'] === ['issued', 'returned']);
+    }
+    $r = call('DELETE', $url, null, $admin);
+    $e = $lastEvent($entity . '_deleted');
+    check("$entity: удаление", $r['status'] === 204 && $e['entity_id'] === $id);
+    $failedDelete = $countEvents($entity . '_deleted');
+    check("$entity: после 404 нет повторной записи", call('DELETE', $url, null, $admin)['status'] === 404
+        && $countEvents($entity . '_deleted') === $failedDelete);
+}
 
 $before = $countEvents('server_error');
-$r = call('GET', '/api/debug/error', null, $manager);
+$r = call('GET', '/api/debug/error', null, $admin);
 expectStatus('учебная ошибка сервера', 500, $r);
 $e = $lastEvent('server_error');
-check('ошибка записана (server_error): категория system, участник — тот, кто делал запрос (Анна), в details путь запроса', $countEvents('server_error') === $before + 1 && ($e['category'] ?? '') === 'system' && (int) ($e['user_id'] ?? 0) === $annaId && str_contains($e['details_text'] ?? '', '/api/debug/error'));
+check('ошибка записана (server_error): категория system, участник — тот, кто делал запрос (Вика), в details путь запроса', $countEvents('server_error') === $before + 1 && ($e['category'] ?? '') === 'system' && (int) ($e['user_id'] ?? 0) === $adminId && str_contains($e['details_text'] ?? '', '/api/debug/error'));
 check('у ответа 500 тоже есть X-Request-Id, и он совпадает с событием', ($r['headers']['x-request-id'] ?? '') === ($e['request_id'] ?? 'нет'));
 
 $total = (int) $db->query('SELECT COUNT(*) FROM events')->fetchColumn();
+$devNull = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
 $oldLog = ini_set('error_log', $devNull);                     // сообщение об ошибке записи в этой проверке ожидаемо: в вывод тестов его не пускаем
 App\Core\Events::log('no_such_type', 'неизвестный тип');
 ini_set('error_log', (string) $oldLog);
@@ -548,18 +408,18 @@ $bad = array_filter($wrong, fn($row) => (App\Core\Events::TYPES[$row['type']] ??
 check('у каждого типа события правильная категория', $wrong !== [] && $bad === []);
 
 // ---------------------------------------------------------------------
-section('15. Журнал событий: просмотр через API (шаг 3)');
+section('11. Журнал событий: просмотр через API (шаг 3)');
 // ---------------------------------------------------------------------
 passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/seed-events.php') . ' --count=3000 --days=30 --clear > ' . $devNull);
-$manager = login('anna@example.com');
-$developer = login('igor@example.com');
+$admin = login('vika@example.com');
+$user = login('alexey@example.com');
 $day = fn(string $sql): string => (string) $db->query("SELECT ($sql)::text")->fetchColumn();   // даты берём у самой базы: так совпадают границы дней
-$ev = fn(string $query, ?string $token = null): array => call('GET', '/api/events' . $query, null, $token ?? $manager);
+$ev = fn(string $query, ?string $token = null): array => call('GET', '/api/events' . $query, null, $token ?? $admin);
 
 expectStatus('GET /api/events без токена', 401, call('GET', '/api/events'));
-expectStatus('GET /api/events под разработчиком (журнал только для руководителя)', 403, call('GET', '/api/events', null, $developer));
+expectStatus('GET /api/events под библиотекарем (журнал только для администратора)', 403, call('GET', '/api/events', null, $user));
 $r = $ev('?limit=5');
-expectStatus('GET /api/events под руководителем', 200, $r);
+expectStatus('GET /api/events под администратором', 200, $r);
 check('limit=5 вернул пять записей', count(rows($r)) === 5, 'получено ' . count(rows($r)));
 check('в заголовке X-Total-Count — общее число событий в журнале', (int) ($r['headers']['x-total-count'] ?? -1) === (int) $db->query('SELECT COUNT(*) FROM events')->fetchColumn());
 $times = array_column(rows($r), 'occurred_at');
@@ -573,18 +433,18 @@ check('у события есть имя участника, категория 
 $r = $ev('?type=login&limit=500');
 $dbCount = (int) $db->query("SELECT COUNT(*) FROM events WHERE type = 'login'")->fetchColumn();
 check('фильтр type=login: только входы, общее число совпадает с базой', rows($r) !== [] && count(array_filter(rows($r), fn($x) => $x['type'] !== 'login')) === 0 && (int) $r['headers']['x-total-count'] === $dbCount, 'в базе ' . $dbCount . ', в заголовке ' . ($r['headers']['x-total-count'] ?? '?'));
-$igorId = $userId('igor@example.com');
-$r = $ev("?user_id=$igorId&limit=500");
-$dbCount = (int) $db->query("SELECT COUNT(*) FROM events WHERE user_id = $igorId")->fetchColumn();
-check('фильтр user_id: только события этого участника, число совпадает с базой', rows($r) !== [] && count(array_filter(rows($r), fn($x) => $x['user_id'] !== $igorId)) === 0 && (int) $r['headers']['x-total-count'] === $dbCount);
+$alexId = $userId('alexey@example.com');
+$r = $ev("?user_id=$alexId&limit=500");
+$dbCount = (int) $db->query("SELECT COUNT(*) FROM events WHERE user_id = $alexId")->fetchColumn();
+check('фильтр user_id: только события этого участника, число совпадает с базой', rows($r) !== [] && count(array_filter(rows($r), fn($x) => $x['user_id'] !== $alexId)) === 0 && (int) $r['headers']['x-total-count'] === $dbCount);
 $from = $day('current_date - 5');
 $to = $day('current_date - 3');
 $r = $ev("?from=$from&to=$to&limit=500");
 $dbCount = (int) $db->query("SELECT COUNT(*) FROM events WHERE occurred_at >= '$from'::date AND occurred_at < '$to'::date + 1")->fetchColumn();
 $inside = array_filter(rows($r), fn($x) => substr($x['occurred_at'], 0, 10) >= $from && substr($x['occurred_at'], 0, 10) <= $to);
 check('фильтр по периоду from–to (обе даты включительно)', rows($r) !== [] && count($inside) === count(rows($r)) && (int) $r['headers']['x-total-count'] === $dbCount, "в базе $dbCount, в заголовке " . ($r['headers']['x-total-count'] ?? '?'));
-$r = $ev("?type=task_updated&user_id=$igorId&from=$from");
-$dbCount = (int) $db->query("SELECT COUNT(*) FROM events WHERE type = 'task_updated' AND user_id = $igorId AND occurred_at >= '$from'::date")->fetchColumn();
+$r = $ev("?type=borrow_updated&user_id=$alexId&from=$from");
+$dbCount = (int) $db->query("SELECT COUNT(*) FROM events WHERE type = 'borrow_updated' AND user_id = $alexId AND occurred_at >= '$from'::date")->fetchColumn();
 check('фильтры можно сочетать', (int) $r['headers']['x-total-count'] === $dbCount && $dbCount > 0);
 $r = $ev('?type=login&user_id=999999');
 check('нет подходящих событий: пустой список и X-Total-Count: 0 (не ошибка)', $r['status'] === 200 && rows($r) === [] && ($r['headers']['x-total-count'] ?? '') === '0');
@@ -606,7 +466,7 @@ $r = $ev('?from=' . rawurlencode("2026-01-01'; DROP TABLE events; --"));
 check('SQL-инъекция в параметре from не срабатывает, таблица на месте', $r['status'] === 422 && (int) $db->query('SELECT COUNT(*) FROM events')->fetchColumn() > 0);
 
 // ---------------------------------------------------------------------
-section('16. Журнал событий: аналитические запросы (шаг 4)');
+section('12. Журнал событий: аналитические запросы (шаг 4)');
 // ---------------------------------------------------------------------
 $out = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/analytics.php') . ' --json 2>&1');
 $analytics = json_decode($out, true);
@@ -628,7 +488,7 @@ $top = $q(2) ?? [];
 $dbTop = $db->query('SELECT u.name, COUNT(*) AS n FROM events e JOIN users u ON u.id = e.user_id GROUP BY u.id, u.name ORDER BY n DESC LIMIT 1')->fetch();
 check('2. самые активные: не больше пяти, первым идёт участник с наибольшим числом действий', $top !== [] && count($top) <= 5 && ($top[0]['name'] ?? '') === $dbTop['name'] && (int) $top[0]['actions'] === (int) $dbTop['n'], json_encode($top[0] ?? [], JSON_UNESCAPED_UNICODE));
 $days = $q(3) ?? [];
-$dbDays = (int) $db->query("SELECT COUNT(*) FROM events WHERE occurred_at >= now() - interval '14 days'")->fetchColumn();
+$dbDays = (int) $db->query("SELECT COUNT(*) FROM events WHERE occurred_at >= current_date - 13")->fetchColumn();
 $dates = array_column($days, 'day');
 $datesSorted = $dates; sort($datesSorted);
 check('3. по дням: сумма равна числу событий за 14 дней, даты по возрастанию', $days !== [] && array_sum(array_column($days, 'total')) === $dbDays && $dates === $datesSorted, 'сумма ' . array_sum(array_column($days, 'total')) . ', в базе ' . $dbDays);
@@ -640,18 +500,27 @@ $err = $q(0) ?? [];
 check('0. (пример) доля ошибок по дням — число от 0 до 100', $err !== [] && count(array_filter($err, fn($x) => $x['error_percent'] < 0 || $x['error_percent'] > 100)) === 0);
 
 // ---------------------------------------------------------------------
-section('17. Свои проверки журнала');
-// ---------------------------------------------------------------------
-$r = call('PATCH', '/api/tasks/3', ['priority' => 'high'], $manager);
-$changed = json_decode($lastEvent('task_updated')['details_text'] ?? '{}', true)['changed'] ?? [];
-check('изменение одного поля: в details.changed только priority', $changed === ['priority'], json_encode($changed));
-$annaId = $userId('anna@example.com');
-$r = call('GET', "/api/events?type=login&user_id=$annaId&limit=1", null, $manager);
-check('руководитель видит в журнале свой вход: имя участника в user_name', ($r['json'][0]['user_name'] ?? '') === 'Анна Петрова');
-$r = call('GET', '/api/events?type=server_error&limit=500', null, $manager);
-check('у всех ошибок сервера категория system, а в details есть путь запроса', rows($r) !== [] && count(array_filter(rows($r), fn($x) => $x['category'] !== 'system' || !isset($x['details']['path']))) === 0);
+section('13. Дополнительные проверки журнала');
+$before = $countEvents('borrow_created');
+$r = call('POST', '/api/borrows', [], $admin);
+check('Отклонённая выдача не попала в журнал', $r['status'] === 422 && $before === $countEvents('borrow_created'));
+$oldLog = ini_set('error_log', $devNull);
+App\Core\Events::log('login', 'Ошибка внешнего ключа', ['user_id' => -1]);
+ini_set('error_log', (string) $oldLog);
+check('После ошибки INSERT приложение продолжает работу', $lastEvent('login')['description'] !== 'Ошибка внешнего ключа'
+    && $ev('?limit=1')['status'] === 200);
+check('Обратный порядок дат отклонён', $ev('?from=2026-02-02&to=2026-02-01')['status'] === 422);
+check('Отрицательное смещение отклонено', $ev('?offset=-1')['status'] === 422);
+check('По часам учтены все события', array_sum(array_column($q(5), 'total')) === $totalEvents);
+check('Вложенные токены удалены', App\Core\Events::clean(['a' => [['Access_Token' => 'x', 'id' => 2]]]) === ['a' => [['id' => 2]]]);
 
-// ---------------------------------------------------------------------
+Queue::flush();
+foreach (glob("$root/storage/reports/report-*.csv") as $file) {
+    unlink($file);
+}
+foreach (['schema', 'seed'] as $script) {
+    $db->exec(file_get_contents("$root/sql/$script.sql"));
+}
+App\Core\Cache::flushApp();
 echo "\nИтого: $passed прошло, $failed не прошло\n";
-passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/reset-db.php') . ' > ' . $devNull);   // убираем за собой
 exit($failed === 0 ? 0 : 1);

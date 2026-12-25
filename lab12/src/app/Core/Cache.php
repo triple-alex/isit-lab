@@ -6,7 +6,7 @@
 // или выключен, приложение работает как раньше, просто медленнее (статус BYPASS).
 //
 // Значения хранятся в Redis как строки JSON, поэтому в кеш можно класть массивы.
-// К каждому ключу автоматически добавляется префикс из config/app.php (taskapp:), чтобы ключи приложения
+// К каждому ключу автоматически добавляется префикс из config/app.php, чтобы ключи приложения
 // не смешивались с чужими.
 
 declare(strict_types=1);
@@ -30,7 +30,7 @@ final class Cache
         }
         // Режим измерений: заголовок «X-Cache-Mode: off» обходит кеш для одного запроса (только при debug = true).
         // Так можно сравнить скорость с кешем и без него, не перезапуская сервер.
-        if (config('debug') && ($_SERVER['HTTP_X_CACHE_MODE'] ?? '') === 'off') {
+        if (config('debug') && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_SERVER['HTTP_X_CACHE_MODE'] ?? '') === 'off') {
             return false;
         }
         return true;
@@ -46,12 +46,12 @@ final class Cache
             try {
                 $c = config('cache');
                 $redis = new Redis();
-                $redis->connect($c['host'], $c['port'], $c['timeout']);   // подключение с коротким таймаутом
-                $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);       // префикс ключей: taskapp:
-                $redis->ping();                                           // проверяем, что сервер отвечает
+                $redis->connect($c['host'], $c['port'], $c['timeout']);
+                $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);
+                $redis->ping();
                 self::$redis = $redis;
             } catch (RedisException $e) {
-                self::$failed = true;                                     // Redis недоступен: работаем без кеша, но не падаем
+                self::$failed = true;
                 error_log('Redis недоступен: ' . $e->getMessage());
                 return null;
             }
@@ -67,7 +67,7 @@ final class Cache
             return null;
         }
         try {
-            $raw = $redis->get($key);                                     // строка JSON или false, если ключа нет
+            $raw = $redis->get($key);
         } catch (RedisException $e) {
             return null;
         }
@@ -82,9 +82,8 @@ final class Cache
             return;
         }
         try {
-            $redis->setex($key, $ttl, json_encode($value, JSON_UNESCAPED_UNICODE));   // SET с временем жизни
+            $redis->setex($key, $ttl, json_encode($value, JSON_UNESCAPED_UNICODE));
         } catch (RedisException $e) {
-            // не получилось записать в кеш: не страшно, при следующем запросе попробуем снова
         }
     }
 
@@ -96,17 +95,17 @@ final class Cache
             self::mark('BYPASS');                                         // кеша нет: просто идём в базу
             return $load();
         }
-        $cached = self::get($key);                                        // 1. проверить кеш
+        $cached = self::get($key);
         if ($cached !== null) {
-            self::mark('HIT');                                            // попадание: база не нужна
+            self::mark('HIT');
             return $cached;
         }
-        $value = $load();                                                 // 2. промах: получить из базы
-        if ($value !== null) {                                            //    (отсутствие записи в кеш не кладём)
-            self::set($key, $value, $ttl);                                // 3. сохранить в Redis с временем жизни
+        $value = $load();
+        if ($value !== null) {
+            self::set($key, $value, $ttl);
         }
         self::mark('MISS');
-        return $value;                                                    // 4. вернуть данные
+        return $value;
     }
 
     // Удаляет ключи из кеша (инвалидация: данные изменились, копия устарела).

@@ -2,7 +2,7 @@
 // bin/queue-stats.php — показывает, что сейчас в очереди (ГОТОВО: менять не нужно).
 // Запуск:  php bin/queue-stats.php            # сколько задач в каждом списке
 //          php bin/queue-stats.php --dead     # и содержимое «мёртвой» очереди (какие задачи и почему не выполнились)
-// То же можно посмотреть в Redis: redis-cli LLEN taskapp:queue:default и redis-cli LRANGE taskapp:queue:default 0 -1
+// То же можно посмотреть в Redis: redis-cli LLEN library12:queue:default и redis-cli LRANGE library12:queue:default 0 -1
 
 declare(strict_types=1);
 

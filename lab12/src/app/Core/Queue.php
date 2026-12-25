@@ -4,7 +4,7 @@
 // Очередь — «список дел». Обработчик запроса кладёт в неё задачу и сразу отвечает пользователю,
 // а отдельная программа (воркер, bin/worker.php) достаёт задачи по одной и выполняет.
 //
-// Как это устроено в Redis (все ключи начинаются с префикса taskapp:):
+// Как это устроено в Redis (все ключи начинаются с префикса library12:):
 //
 //   queue:default             список ожидающих задач. Новая задача кладётся слева (LPUSH), берётся справа (так задачи идут по порядку)
 //   queue:default:processing  список задач «в работе». Взятая воркером задача не пропадает, а перекладывается сюда:
@@ -38,7 +38,7 @@ final class Queue
             $redis = new Redis();
             try {
                 $redis->connect($c['host'], $c['port'], $c['timeout']);
-                $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);                // ко всем ключам добавится «taskapp:»
+                $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);                // ко всем ключам добавится «library12:»
                 $redis->setOption(Redis::OPT_READ_TIMEOUT, $c['read_timeout']);    // иначе долгое ожидание задачи (BLMOVE) оборвалось бы
                 $redis->ping();
             } catch (RedisException $e) {
@@ -115,10 +115,12 @@ final class Queue
         $redis = self::redis();
         $moved = 0;
         foreach ($redis->zRangeByScore(self::key($queue, 'delayed'), '-inf', (string) time()) as $raw) {
-            if ($redis->zRem(self::key($queue, 'delayed'), $raw) > 0) {   // убрать из delayed смог один воркер: он и вернёт в очередь
-                $redis->lPush(self::key($queue), $raw);
-                $moved++;
-            }
+            // Один воркер. Redis переносит задачу целиком даже при обрыве соединения.
+            $redis->multi()
+                ->zRem(self::key($queue, 'delayed'), $raw)
+                ->lPush(self::key($queue), $raw)
+                ->exec();
+            $moved++;
         }
         return $moved;
     }

@@ -1,8 +1,4 @@
 <?php
-// app/Jobs/ReportJob.php — фоновая задача «построить отчёт по задачам и сохранить его в CSV-файл».
-//
-// Её ставит в очередь ReportApiController::create (задание 4.2 лабораторной работы №11). Данные задачи (payload): report_id — номер заявки в таблице report_requests.
-// Файл сохраняется в storage/reports/report-<номер>.csv. Построение отчёта «занимает время» (REPORT_SECONDS, по умолчанию 2 секунды).
 
 declare(strict_types=1);
 
@@ -18,29 +14,50 @@ final class ReportJob
         $id = (int) $payload['report_id'];
         $requests = new ReportRequestRepository();
 
-        $requests->markProcessing($id);                                  // статус processing: клиент видит, что работа началась
+        $report = $requests->find($id);
+        if (!$report) {
+            throw new \RuntimeException('Заявка не найдена');
+        }
+        if ($report['status'] === 'done') {
+            return;
+        }
+        $requests->markProcessing($id);
         try {
-            Jobs::pause(config('queue')['report_seconds']);               // «долгое построение отчёта» (имитация)
-
+            Jobs::pause(config('queue')['report_seconds']);
             $rows = Database::connection()->query(
-                'SELECT t.id, p.title AS project, t.title, t.status, t.priority, t.due_date
-                 FROM tasks t JOIN projects p ON p.id = t.project_id
-                 ORDER BY t.id'
-            )->fetchAll();
-
-            $fileName = 'report-' . $id . '.csv';
-            $file = fopen(BASE_PATH . '/storage/reports/' . $fileName, 'w');
-            fwrite($file, "\xEF\xBB\xBF");                               // метка UTF-8: без неё Excel покажет кириллицу «кракозябрами»
-            fputcsv($file, ['id', 'project', 'title', 'status', 'priority', 'due_date'], ';');
-            foreach ($rows as $row) {
-                fputcsv($file, $row, ';');
+                'SELECT b.id, r.name, k.title, b.due_date, b.status FROM borrows b
+                 JOIN readers r ON r.id = b.reader_id JOIN books k ON k.id = b.book_id ORDER BY b.id'
+            );
+            $name = "report-$id.csv";
+            $path = BASE_PATH . '/storage/reports/' . $name;
+            $file = fopen($path . '.tmp', 'wb');
+            if (!$file) {
+                throw new \RuntimeException('Не удалось создать файл');
             }
-            fclose($file);
-
-            $requests->markDone($id, $fileName, count($rows));           // статус done: файл готов
+            $count = 0;
+            try {
+                if (fwrite($file, "\xEF\xBB\xBF") !== 3 ||
+                    !fputcsv($file, ['id', 'reader_name', 'book_title', 'due_date', 'status'], ';', '"', '')) {
+                    throw new \RuntimeException('Ошибка записи заголовка');
+                }
+                foreach ($rows as $row) {
+                    if (!fputcsv($file, $row, ';', '"', '')) {
+                        throw new \RuntimeException('Ошибка записи выдачи');
+                    }
+                    $count++;
+                }
+            } finally {
+                fclose($file);
+            }
+            if (!rename($path . '.tmp', $path)) {
+                throw new \RuntimeException('Не удалось сохранить отчёт');
+            }
+            $requests->markDone($id, $name, $count);
         } catch (\Throwable $e) {
-            $requests->markFailed($id, $e->getMessage());                // статус failed: клиент увидит причину
-            throw $e;                                                    // и сообщаем воркеру: задача не выполнена (он решит, повторять ли)
+            if ($attempt >= config('queue')['max_attempts'] || str_starts_with($jobId, 'sync-')) {
+                $requests->markFailed($id, $e->getMessage());
+            }
+            throw $e;
         }
     }
 }

@@ -1,7 +1,7 @@
 <?php
 // bin/queue-check.php — проверка очереди без приложения и воркера: поставить задачу, взять её, подтвердить.
 // Запуск:  php bin/queue-check.php      Код завершения: 0 — очередь работает, 1 — нет.
-// Проверяет методы push, reserve и ack (задания 1.1–1.3 лабораторной работы №11). Очередь перед проверкой очищается.
+// Проверяет задания 1.1 (push), 1.2 (reserve) и 1.3 (ack). Очередь перед проверкой очищается.
 
 declare(strict_types=1);
 
@@ -35,25 +35,25 @@ $ok = true;
 show('очередь пуста:');
 
 $id = Queue::push('demo', ['seconds' => 0]);
-echo "поставлена задача: " . ($id === '' ? '(номер пустой: метод push не написан)' : $id) . "\n";
-show('после push:');
+echo "поставлена задача: " . ($id === '' ? '(номер пустой: задание 1.1 не выполнено)' : $id) . "\n";
+show('после push (задание 1.1):');
 $ok = $ok && $id !== '' && Queue::stats()['waiting'] === 1;
 
 $reserved = Queue::reserve('default', 1);
 if ($reserved === null) {
-    echo "взять задачу не удалось (метод reserve не написан или задача не была поставлена)\n";
+    echo "взять задачу не удалось (задание 1.2 не выполнено или задача не была поставлена)\n";
     $ok = false;
 } else {
     [$job, $raw] = $reserved;
     echo 'взята задача ' . $job['id'] . ', тип ' . $job['type'] . ', данные ' . json_encode($job['payload']) . "\n";
-    show('после reserve:');
+    show('после reserve (задание 1.2):');
     $ok = $ok && Queue::stats()['waiting'] === 0 && Queue::stats()['processing'] === 1;
 
     Queue::ack($raw);
-    show('после ack:');
+    show('после ack (задание 1.3):');
     $ok = $ok && Queue::stats()['processing'] === 0;
 }
 
 Queue::flush();
-echo $ok ? "Очередь работает.\n" : "Есть ошибки: проверьте методы push, reserve и ack в app/Core/Queue.php.\n";
+echo $ok ? "Очередь работает.\n" : "Есть ошибки: проверьте задания 1.1–1.3 в app/Core/Queue.php.\n";
 exit($ok ? 0 : 1);
