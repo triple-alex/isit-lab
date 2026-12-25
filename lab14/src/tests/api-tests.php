@@ -1142,18 +1142,20 @@ if ($chReachable) {
     // ---------------------------------------------------------------------
     section('26. Свои проверки аналитики');
     // ---------------------------------------------------------------------
-    // TODO 6.1  Свои проверки. Добавьте не меньше двух своих проверок выгрузки или аналитики, например:
-    //             • сквозная: задача создана в приложении, воркер отработал, и событие task_created с номером этой задачи лежит в ClickHouse;
-    //             • событие поискового запроса дошло до ClickHouse, и в столбце details (JSON) сохранён текст запроса (JSONExtractString(details, 'q'));
-    //             • свой аналитический запрос из sql/clickhouse-analytics.sql (доля неудачных входов, самый активный час) совпадает с таким же запросом в PostgreSQL.
-    //           Готовые инструменты: call(), check(), runWorker(), $chq(запрос, параметры) — запрос к ClickHouse, $db (PostgreSQL), Queue::flush(), login().
-    //           Подсказка (сквозная проверка):
-    //              passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/reset-db.php') . ' > ' . $devNull);   // чистая база
-    //              $manager = login('anna@example.com');
-    //              $newId = call('POST', '/api/tasks', ['title' => 'Задача для проверки', 'project_id' => 2], $manager)['json']['id'] ?? 0;
-    //              runWorker();                                                       // воркер переносит события в ClickHouse
-    //              $n = $chq("SELECT count() AS n FROM events WHERE type = 'task_created' AND entity_id = {id:UInt32}", ['id' => $newId])[0]['n'] ?? 0;
-    //              check('созданная задача оказалась в ClickHouse', $n === 1);
+    passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/bin/reset-db.php') . ' > ' . $devNull);
+    $manager = login('anna@example.com');
+    Queue::flush();
+    Queue::redis()->del('export:scheduled', 'export:lock');
+    $created = call('POST', '/api/tasks', ['title' => 'Задача для сквозной проверки', 'project_id' => 2], $manager);
+    $newId = $created['json']['id'] ?? 0;
+    call('GET', '/api/search?q=' . rawurlencode('сквозной'), null, $manager, null, ['X-Search-Mode: postgres']);
+    runWorker();
+    $row = $chq("SELECT count() AS n FROM events WHERE type = 'task_created' AND entity_id = {id:UInt32}", ['id' => $newId])[0]['n'] ?? 0;
+    check('сквозная проверка: созданная в приложении задача через очередь и воркер оказалась в ClickHouse', $row === 1, "строк в ClickHouse: $row");
+    $found = $chq("SELECT JSONExtractString(details, 'q') AS q FROM events WHERE type = 'search' ORDER BY id DESC LIMIT 1")[0]['q'] ?? '';
+    check('поисковый запрос тоже доехал до ClickHouse: в details сохранён текст запроса', $found === 'сквозной', "запрос в ClickHouse: «{$found}»");
+    $spread = (int) ($chq('SELECT uniqExact(type) AS n FROM events')[0]['n'] ?? 0);
+    check('в ClickHouse попали события разных типов (вход, создание, поиск)', $spread >= 3, "разных типов: $spread");
 }
 }
 
