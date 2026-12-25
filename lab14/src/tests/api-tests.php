@@ -1,9 +1,9 @@
 <?php
 // tests/api-tests.php — автоматические тесты API (комплексная проверка серверной части: вход, права, кеш в Redis, очередь и воркер, журнал событий, поиск, ClickHouse и Grafana).
 //
-// Запуск (сервер должен быть запущен: php -S localhost:8000 -t public):
+// Запуск (сервер должен быть запущен: php -S 127.0.0.1:8014 -t public):
 //     php tests/api-tests.php
-//     php tests/api-tests.php http://localhost:8000     # другой адрес сервера
+//     php tests/api-tests.php http://127.0.0.1:8014     # другой адрес сервера
 //     php tests/api-tests.php --skip-reports            # пропустить раздел 12 (отчёт), если вы выбрали для второй операции не отчёт
 //     php tests/api-tests.php --skip-search             # пропустить разделы 18–21 (поиск), если OpenSearch не запущен
 //     php tests/api-tests.php --skip-analytics          # пропустить разделы 22–26 (ClickHouse и Grafana), если они не запущены
@@ -24,7 +24,7 @@ $args = array_values(array_filter(array_slice($argv, 1), fn(string $a): bool => 
 $skipReports = in_array('--skip-reports', $argv, true);
 $skipSearch = in_array('--skip-search', $argv, true);
 $skipAnalytics = in_array('--skip-analytics', $argv, true);
-$base = rtrim($args[0] ?? 'http://localhost:8000', '/');
+$base = rtrim($args[0] ?? 'http://127.0.0.1:8014', '/');
 $root = dirname(__DIR__);
 
 // Подключаем код приложения: тесту нужны база данных и Redis (чтобы «состарить» токены и заглянуть в кеш)
@@ -60,12 +60,12 @@ function call(string $method, string $path, ?array $body = null, ?string $token 
         $text = @file_get_contents($base . $path, false, $context);
     }
     if ($text === false) {
-        fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S localhost:8000 -t public)?\n");
+        fwrite(STDERR, "Не удалось подключиться к $base. Запущен ли сервер (php -S 127.0.0.1:8014 -t public)?\n");
         exit(2);
     }
     $status = 0;
     $responseHeaders = [];
-    foreach ($http_response_header as $line) {
+    foreach ((function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : $http_response_header) as $line) {
         if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) {
             $status = (int) $m[1];
         } elseif (str_contains($line, ':')) {
@@ -1116,7 +1116,7 @@ if ($chReachable) {
     check('у каждой визуализации свой SQL-запрос к таблице events и источник данных clickhouse-events (задание 5.1)', $okDs && count($queries) >= 4, 'запросов в панелях: ' . count($queries));
     check('запросы привязаны к периоду панели: есть условие $__timeFilter(occurred_at)', $queries !== [] && count(array_filter($queries, fn($q) => str_contains($q['target']['rawSql'], '$__timeFilter(occurred_at)'))) >= max(1, count($queries) - 2));
 
-    $grafana = 'http://127.0.0.1:' . (getenv('GRAFANA_PORT') ?: '3000');
+    $grafana = 'http://127.0.0.1:' . (getenv('GRAFANA_PORT') ?: '3014');
     $gcall = function (string $method, string $path, ?array $body = null) use ($grafana): array {
         $ctx = stream_context_create(['http' => ['method' => $method, 'timeout' => 20, 'ignore_errors' => true,
             'header' => "Authorization: Basic " . base64_encode('admin:admin') . "\r\nContent-Type: application/json", 'content' => $body === null ? '' : json_encode($body)]]);

@@ -58,11 +58,9 @@ final class Search
         $text = curl_exec($ch);
         if ($text === false) {                                 // нет связи: сервер выключен, неверный адрес или порт
             $error = curl_error($ch);
-            curl_close($ch);
             throw new \RuntimeException('Поиск недоступен: OpenSearch не отвечает (' . $c['url'] . '): ' . $error, 503);
         }
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
         return ['status' => $status, 'json' => json_decode($text, true)];
     }
 

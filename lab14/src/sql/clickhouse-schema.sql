@@ -31,16 +31,6 @@ CREATE TABLE IF NOT EXISTS events
     ip           String,
     request_id   String
 )
--- TODO 2.1  Движок и ключи таблицы. Колонки уже описаны, осталось сказать ClickHouse, КАК хранить данные. Замените строку ENGINE = Memory
---           на три строки (данные в Memory пропадают при перезапуске и не умеют ничего из того, ради чего ClickHouse нужен):
---             ENGINE = MergeTree                       -- основной движок ClickHouse
---             PARTITION BY toYYYYMM(occurred_at)       -- раздел (partition) на каждый месяц: год и месяц из даты события
---             ORDER BY (toDate(occurred_at), type, id);   -- порядок хранения (он же первичный ключ): день, тип, номер
---           Зачем так. ORDER BY — главное решение в ClickHouse: данные лежат отсортированными по этому ключу, и запрос, который
---           ограничивает день или тип, пропускает почти все данные, не читая их. Мы чаще всего спрашиваем «за период» и «по типам»,
---           поэтому день и тип стоят первыми; id добавлен последним, чтобы порядок был однозначным. PARTITION BY делит данные по месяцам:
---           запрос за неделю не трогает остальные месяцы, а устаревший месяц удаляется одной командой.
---           ✔ Проверка: php bin/clickhouse-init.php --recreate (таблица пересоздаётся), затем
---             docker compose exec clickhouse clickhouse-client --user app --password secret -q "SHOW CREATE TABLE analytics.events"
---             в ответе есть MergeTree, PARTITION BY и ORDER BY (или: php bin/clickhouse-check.php).
-ENGINE = Memory;
+ENGINE = MergeTree                                -- основной движок ClickHouse: данные хранятся кусками, отсортированными по ключу
+PARTITION BY toYYYYMM(occurred_at)                -- по одной «папке» на месяц: старые месяцы можно быстро удалить, запросы за период читают только нужные
+ORDER BY (toDate(occurred_at), type, id);         -- порядок хранения: сначала по дню, потом по типу, потом по номеру; запросы по периоду и типу читают мало
