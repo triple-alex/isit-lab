@@ -1,0 +1,17 @@
+200 POST http://127.0.0.1:8013/api/auth/login
+200 GET http://127.0.0.1:8013/api/books MISS
+200 GET http://127.0.0.1:8013/api/readers MISS
+200 GET http://127.0.0.1:8013/api/borrows?status=&q= MISS
+201 POST http://127.0.0.1:8013/api/borrows
+200 GET http://127.0.0.1:8013/api/borrows?status=&q= MISS
+200 PATCH http://127.0.0.1:8013/api/borrows/8
+200 GET http://127.0.0.1:8013/api/borrows?status=&q= MISS
+200 GET http://127.0.0.1:8013/api/auth/me
+200 GET http://127.0.0.1:8013/api/books HIT
+200 GET http://127.0.0.1:8013/api/readers HIT
+200 GET http://127.0.0.1:8013/api/borrows?status=&q= HIT
+204 DELETE http://127.0.0.1:8013/api/borrows/8
+200 GET http://127.0.0.1:8013/api/borrows?status=&q= MISS
+200 GET http://127.0.0.1:8013/api/borrows?status=&q=%D0%94%D1%83%D0%B1%D1%80%D0%BE%D0%B2%D1%81%D0%BA%D0%B8%D0%B9 MISS
+204 POST http://127.0.0.1:8013/api/auth/logout
+UI OK

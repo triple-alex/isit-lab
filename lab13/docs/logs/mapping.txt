@@ -1,0 +1,42 @@
+{
+  "library13_borrows_v1798232809196" : {
+    "mappings" : {
+      "properties" : {
+        "author" : {
+          "type" : "text",
+          "analyzer" : "russian"
+        },
+        "book_id" : {
+          "type" : "integer"
+        },
+        "due_date" : {
+          "type" : "date",
+          "format" : "yyyy-MM-dd"
+        },
+        "genre" : {
+          "type" : "text",
+          "analyzer" : "russian"
+        },
+        "id" : {
+          "type" : "integer"
+        },
+        "reader_id" : {
+          "type" : "integer"
+        },
+        "status" : {
+          "type" : "keyword"
+        },
+        "title" : {
+          "type" : "text",
+          "fields" : {
+            "raw" : {
+              "type" : "keyword",
+              "ignore_above" : 256
+            }
+          },
+          "analyzer" : "russian"
+        }
+      }
+    }
+  }
+}

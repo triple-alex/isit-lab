@@ -1,0 +1,23 @@
+[
+  {
+    "id": 24,
+    "occurred_at": "2026-12-26 00:05:24.060917+03",
+    "type": "search",
+    "category": "search",
+    "user_id": 1,
+    "user_name": "Вика",
+    "entity_type": null,
+    "entity_id": null,
+    "description": "Поиск: «Пушкин» (найдено: 1)",
+    "details": {
+      "q": "Пушкин",
+      "found": 1,
+      "engine": "opensearch",
+      "status": "returned",
+      "took_ms": 20,
+      "reader_id": 1
+    },
+    "ip": "127.0.0.1",
+    "request_id": "2f14fce041dcaf2a"
+  }
+]

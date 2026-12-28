@@ -1,0 +1,25 @@
+OpenSearch не отвечает (http://127.0.0.1:9213).
+Проверьте запуск OpenSearch и порт OPENSEARCH_PORT.
+200
+postgres
+{
+    "query": "Дубровский",
+    "engine": "postgres",
+    "total": 1,
+    "took_ms": 5,
+    "message": null,
+    "results": [
+        {
+            "id": 6,
+            "title": "Дубровский",
+            "genre": "Роман",
+            "status": "returned",
+            "book_id": 6,
+            "reader_id": 1,
+            "author": "Александр Пушкин",
+            "due_date": "2026-10-16",
+            "score": null,
+            "highlight": {}
+        }
+    ]
+}
