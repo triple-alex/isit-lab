@@ -1,0 +1,29 @@
+PATCH /api/borrows/1   HTTP 200   X-Request-Id: d2f20a5218438b4f
+GET /api/debug/error   HTTP 500
+GET /api/events?type=borrow_updated&user_id=2&from=2026-12-25&to=2026-12-25&sort=-time&limit=1&offset=0
+HTTP 200   X-Total-Count: 1
+{
+  "id": 4,
+  "occurred_at": "2026-12-25 23:49:43.199767+03",
+  "type": "borrow_updated",
+  "category": "data",
+  "user_id": 2,
+  "user_name": "Алексей",
+  "entity_type": "borrow",
+  "entity_id": 1,
+  "description": "Выдача №1: изменение",
+  "details": {
+    "title": "Война и мир",
+    "status": [
+      "issued",
+      "returned"
+    ],
+    "changed": [
+      "status"
+    ],
+    "reader_id": 1
+  },
+  "ip": "127.0.0.1",
+  "request_id": "d2f20a5218438b4f"
+}
+GET /api/events (библиотекарь)   HTTP 403

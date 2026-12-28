@@ -1,0 +1,15 @@
+удалено прежних тестовых событий: 0
+создано событий: 20000 за 30 дней
+  borrow_updated     8293
+  login              3712
+  borrow_created     3539
+  logout             2370
+  login_failed        893
+  server_error        230
+  borrow_deleted      226
+  book_updated        207
+  reader_updated      183
+  reader_created      160
+  book_created        122
+  reader_deleted       34
+  book_deleted         31

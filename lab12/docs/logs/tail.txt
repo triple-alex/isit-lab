@@ -1,0 +1,8 @@
+#2      2026-12-25 23:49:42  login           Алексей Вход в систему: Алексей
+        details: {"role": "librarian", "email": "alexey@example.com"}   запрос: 3701f0a13cab7b76
+#3      2026-12-25 23:49:43  login           Вика       Вход в систему: Вика
+        details: {"role": "admin", "email": "vika@example.com"}   запрос: 5c0df6abb76b5802
+#4      2026-12-25 23:49:43  borrow_updated  Алексей Выдача №1: изменение
+        details: {"title": "Война и мир", "status": ["issued", "returned"], "changed": ["status"], "reader_id": 1}   запрос: d2f20a5218438b4f
+#5      2026-12-25 23:49:43  server_error    Вика       Ошибка сервера
+        details: {"code": 500, "file": "DebugController.php:17", "path": "/api/debug/error", "class": "RuntimeException", "method": "GET"}   запрос: 70103467d7d3827a

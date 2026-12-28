@@ -1,0 +1,12 @@
+удалено прежних тестовых событий: 0
+создано событий: 20000 за 30 дней
+  task_updated       8544
+  task_created       3789
+  login              3760
+  logout             2546
+  login_failed        771
+  server_error        229
+  task_deleted        157
+  project_updated     129
+  project_created      64
+  project_deleted      11
