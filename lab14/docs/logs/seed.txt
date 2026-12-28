@@ -1,0 +1,14 @@
+создано событий: 20000 за 30 дней
+  borrow_updated     8294
+  login              3727
+  borrow_created     3541
+  logout             2354
+  login_failed        893
+  borrow_deleted      227
+  server_error        225
+  book_updated        207
+  reader_updated      185
+  reader_created      160
+  book_created        121
+  reader_deleted       34
+  book_deleted         32
