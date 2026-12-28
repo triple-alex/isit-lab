@@ -1,0 +1,42 @@
+@startuml auth
+skinparam dpi 150
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequence {
+  ParticipantBackgroundColor #E8F0FE
+  ParticipantBorderColor #355070
+  ArrowColor #355070
+  LifeLineBorderColor #8294A8
+}
+hide footbox
+participant "Браузер" as B
+participant "Сервер PHP" as S
+participant "PostgreSQL" as D
+B -> S : POST /api/auth/login\nEmail и пароль
+S -> D : Найти пользователя по email
+D --> S : Данные пользователя и хеш пароля
+S -> S : password_verify()
+alt Неверные данные
+  S --> B : 401, сообщение об ошибке
+else Успешный вход
+  S -> D : Сохранить хеш токена и срок действия
+  S --> B : 200, токен, срок и профиль
+  B -> B : Сохранить токен в localStorage
+end
+B -> S : Запрос с Authorization: Bearer
+S -> D : Проверить хеш и срок действия
+D --> S : Пользователь с ролью или нет записи
+alt Нет действующего токена
+  S --> B : 401, повторный вход
+else Недостаточно прав
+  S --> B : 403, отказ
+else Действие разрешено
+  S -> D : Выполнить запрос
+  D --> S : Результат
+  S --> B : Ответ API
+end
+B -> S : POST /api/auth/logout
+S -> D : Удалить хеш токена
+S --> B : 204
+B -> B : Удалить токен и показать форму входа
+@enduml
